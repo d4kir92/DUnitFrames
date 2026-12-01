@@ -282,9 +282,10 @@ function DUnitFrames:InitSettings()
 		["icon"] = ICON,
 		["dbtab"] = DUFTAB,
 		["dbkey"] = "MMBTN",
-		["vTT"] = {{format("|T%d:16:16:0:0|t DUnitFrames", ICON), "v" .. DUnitFrames:GetVersion()}, {DUnitFrames:Trans("LID_LEFTCLICK"), DUnitFrames:Trans("LID_OPENSETTINGS")}, {DUnitFrames:Trans("LID_RIGHTCLICK"), DUnitFrames:Trans("LID_HIDEMINIMAPBUTTON")}},
+		["vTT"] = {{format("|T%d:16:16:0:0|t DUnitFrames", ICON), "v" .. DUnitFrames:GetVersion()}, {DUnitFrames:Trans("LID_LEFTCLICK"), DUnitFrames:Trans("LID_OPENSETTINGS")}, {DUnitFrames:Trans("LID_RIGHTCLICK"), DUnitFrames:Trans("LID_OPENSETTINGS")}, {DUnitFrames:Trans("LID_SHIFTRIGHTCLICK"), DUnitFrames:Trans("LID_HIDEMINIMAPBUTTON")}},
 		["funcL"] = function() DUnitFrames:ToggleSettings() end,
-		["funcR"] = function()
+		["funcR"] = function() DUnitFrames:ToggleSettings() end,
+		["funcSR"] = function()
 			DUnitFrames:SetConfig("MMBTN", false)
 			DUnitFrames:HideMMBtn("DUnitFrames")
 		end
