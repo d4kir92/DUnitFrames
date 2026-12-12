@@ -224,13 +224,49 @@ function DUnitFrames:EnsureMask(texture, mask)
 	if texture.SetSnapToPixelGrid then texture:SetSnapToPixelGrid(false) end
 end
 
-local function GetUnitReactionColor(unit)
-	if GameTooltip_UnitColor then
-		local r, g, b = GameTooltip_UnitColor(unit)
-		if DUnitFrames:CanAccessValues(r, g, b) and r and g and b then return r, g, b end
+local function SafeBool(val)
+	return DUnitFrames:CanAccessValue(val) and val == true
+end
+
+local function SafeUnitExists(unit)
+	return unit ~= nil and SafeBool(UnitExists(unit))
+end
+
+local function GetFactionColor(index)
+	local color = FACTION_BAR_COLORS and FACTION_BAR_COLORS[index]
+	if color and color.r and color.g and color.b then return color.r, color.g, color.b end
+	return nil
+end
+
+local function GetUnitReactionColorFromAPI(unit)
+	if not FACTION_BAR_COLORS or not UnitPlayerControlled then return nil end
+	local pc = UnitPlayerControlled(unit)
+	if not DUnitFrames:CanAccessValue(pc) then return nil end
+	if not pc then
+		local reaction = UnitReaction and UnitReaction(unit, "player")
+		if not DUnitFrames:CanAccessValue(reaction) then return nil end
+		if reaction then return GetFactionColor(reaction) end
+		return 1, 1, 1
 	end
+	local canAttackPlayer = UnitCanAttack and UnitCanAttack(unit, "player")
+	local playerCanAttack = UnitCanAttack and UnitCanAttack("player", unit)
+	if not DUnitFrames:CanAccessValues(canAttackPlayer, playerCanAttack) then return nil end
+	if canAttackPlayer then
+		if not playerCanAttack then return 1, 1, 1 end
+		return GetFactionColor(2)
+	end
+	if playerCanAttack then return GetFactionColor(4) end
+	local isPVP = UnitIsPVP and UnitIsPVP(unit)
+	if not DUnitFrames:CanAccessValue(isPVP) then return nil end
+	if isPVP then return GetFactionColor(6) end
+	return 1, 1, 1
+end
+
+local function GetUnitReactionColor(unit)
+	local r, g, b = GetUnitReactionColorFromAPI(unit)
+	if r and g and b then return r, g, b end
 	if UnitSelectionColor then
-		local r, g, b = UnitSelectionColor(unit)
+		r, g, b = UnitSelectionColor(unit)
 		if DUnitFrames:CanAccessValues(r, g, b) and r and g and b then return r, g, b end
 	end
 	return 1, 1, 1
@@ -243,8 +279,7 @@ local function GetSafeClassEng(unit)
 end
 
 local function IsSafePlayer(unit)
-	local isPlayer = UnitIsPlayer(unit)
-	return DUnitFrames:CanAccessValue(isPlayer) and isPlayer == true
+	return SafeBool(UnitIsPlayer(unit))
 end
 
 function DUnitFrames:GetBorderColor(unit, region)
@@ -266,7 +301,7 @@ function DUnitFrames:GetBorderColor(unit, region)
 		if st then return st.origR or 1, st.origG or 1, st.origB or 1, true end
 		return 1, 1, 1, true
 	end
-	if not unit or not UnitExists(unit) then
+	if not SafeUnitExists(unit) then
 		if st then return st.origR or 1, st.origG or 1, st.origB or 1, true end
 		return 1, 1, 1, true
 	end
@@ -300,7 +335,7 @@ function DUnitFrames:GetBarColor(unit, bar)
 			st.origBarR, st.origBarG, st.origBarB = r, g, b
 		end
 	end
-	if unit and UnitExists(unit) then
+	if SafeUnitExists(unit) then
 		if UnitPlayerControlled and UnitIsTapDenied then
 			local pc = UnitPlayerControlled(unit)
 			local tap = UnitIsTapDenied(unit)
@@ -310,7 +345,7 @@ function DUnitFrames:GetBarColor(unit, bar)
 		if DUnitFrames:CanAccessValue(conn) and not conn then return 0.5, 0.5, 0.5 end
 	end
 	local mode = DUnitFrames:GetConfig("barmode", "Class+Status")
-	if not unit or not UnitExists(unit) or mode == "Default" then return nil, nil, nil end
+	if not SafeUnitExists(unit) or mode == "Default" then return nil, nil, nil end
 	local classEng = GetSafeClassEng(unit)
 	if mode == "Class+Status" then
 		if classEng ~= nil and IsSafePlayer(unit) then return DUnitFrames:GetClassColor(classEng) end
@@ -324,7 +359,7 @@ function DUnitFrames:GetBarColor(unit, bar)
 end
 
 function DUnitFrames:GetPowerColor(unit)
-	if not unit or not UnitExists(unit) then return 0, 0.5, 1 end
+	if not SafeUnitExists(unit) then return 0, 0.5, 1 end
 	local powerType, powerToken, altR, altG, altB = UnitPowerType(unit)
 	if not DUnitFrames:CanAccessValues(powerType, powerToken) then return 0, 0.5, 1 end
 	local info = PowerBarColor and (PowerBarColor[powerToken] or PowerBarColor[powerType])
@@ -453,7 +488,7 @@ end
 
 local function GetModernManaAtlas(bar, unit, entry)
 	if entry.lastNativeTex and AtlasExists(entry.lastNativeTex) then return entry.lastNativeTex, false end
-	if unit and UnitExists(unit) and PowerBarColor then
+	if SafeUnitExists(unit) and PowerBarColor then
 		local powerType, powerToken, altR = UnitPowerType(unit)
 		if DUnitFrames:CanAccessValues(powerType, powerToken) then
 			local info = PowerBarColor[powerToken] or PowerBarColor[powerType]
@@ -598,7 +633,7 @@ end
 
 local function ApplySecretTextForSlot(sel, entry)
 	local unit = ResolveUnit(entry)
-	if not unit or not UnitExists(unit) then return end
+	if not SafeUnitExists(unit) then return end
 	local cur, max = entry.getValues()
 	local slot = entry.slot
 	local displayMode = GetCVar("statusTextDisplay")
@@ -665,7 +700,7 @@ function DUnitFrames:HookStatusBarText(fontString, getValues, bar, opts)
 	DUnitFrames:SetFont(fontString)
 	local existing = fontString:GetText()
 	if not DUnitFrames:CanAccessValue(existing) then
-		if fontString:IsShown() then ApplyStatusTextEntry(fontString, entry, nil) end
+		if SafeBool(fontString:IsShown()) then ApplyStatusTextEntry(fontString, entry, nil) end
 	elseif existing and existing ~= "" then
 		fontString:SetText(existing)
 	end
@@ -814,7 +849,7 @@ function DUnitFrames:UpdateStatusBarTexts()
 					TextStatusBar_UpdateTextString(bar)
 				end
 			end
-		elseif entry.fontString and entry.fontString:IsShown() then
+		elseif entry.fontString and SafeBool(entry.fontString:IsShown()) then
 			local existing = entry.fontString:GetText()
 			if entry.slot then
 				if not DUnitFrames:CanAccessValue(existing) or (type(existing) == "string" and string.find(existing, "%d") ~= nil) then
@@ -849,16 +884,16 @@ end
 function DUnitFrames:UpdatePortraits()
 	if not UnitFramePortrait_Update then return end
 	if PlayerFrame then UnitFramePortrait_Update(PlayerFrame) end
-	if TargetFrame and UnitExists("target") then UnitFramePortrait_Update(TargetFrame) end
-	if FocusFrame and UnitExists("focus") then UnitFramePortrait_Update(FocusFrame) end
+	if TargetFrame and SafeUnitExists("target") then UnitFramePortrait_Update(TargetFrame) end
+	if FocusFrame and SafeUnitExists("focus") then UnitFramePortrait_Update(FocusFrame) end
 	if DUnitFrames:IsModernPartyFrame() then
 		for memberFrame in PartyFrame.PartyMemberFramePool:EnumerateActive() do
-			if memberFrame.unit and UnitExists(memberFrame.unit) then UnitFramePortrait_Update(memberFrame) end
+			if SafeUnitExists(memberFrame.unit) then UnitFramePortrait_Update(memberFrame) end
 		end
 	else
 		for id = 1, 4 do
 			local pf = _G["PartyMemberFrame" .. id]
-			if pf and UnitExists("party" .. id) then UnitFramePortrait_Update(pf) end
+			if pf and SafeUnitExists("party" .. id) then UnitFramePortrait_Update(pf) end
 		end
 	end
 	for i = 1, #targetControllers do
@@ -912,8 +947,8 @@ end
 local function RequestUnitSpecInspect(unit)
 	if not CanInspect or not GetInspectSpecialization or not GetSpecializationInfoByID then return end
 	if not DUnitFrames:GetConfig("showspecs", true) or InCombatLockdown() then return end
-	if not UnitExists(unit) or not IsSafePlayer(unit) then return end
-	if not CanInspect(unit) or not CheckInteractDistance(unit, 1) then return end
+	if not SafeUnitExists(unit) or not IsSafePlayer(unit) then return end
+	if not SafeBool(CanInspect(unit)) or not SafeBool(CheckInteractDistance(unit, 1)) then return end
 	EnsureInspectFrame()
 	if not inspectFrame then return end
 	inspectPendingUnit = unit
@@ -931,8 +966,9 @@ local function GetClassificationTexture(unit)
 		elseif class == "rare" then
 			return MEDIA_PATH .. "UI-TargetingFrame-Rare", class
 		end
+		return MEDIA_PATH .. "UI-TargetingFrame", class
 	end
-	return MEDIA_PATH .. "UI-TargetingFrame", class
+	return MEDIA_PATH .. "UI-TargetingFrame", nil
 end
 
 local function FindThreatBorder(threatFrame)
@@ -1110,7 +1146,7 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 			["uiW"] = isForever and 194 or 192,
 			["uiH"] = isForever and 68 or 67,
 			["shouldApply"] = function()
-				local class = UnitExists(unit) and UnitClassification(unit) or "normal"
+				local class = SafeUnitExists(unit) and UnitClassification(unit) or "normal"
 				return not (DUnitFrames:CanAccessValue(class) and class == "minus")
 			end
 		})
@@ -1182,7 +1218,7 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 	end
 
 	function ctrl:UpdateThreat()
-		if threatBorder and threatBorder:IsShown() then
+		if threatBorder and SafeBool(threatBorder:IsShown()) then
 			local r, g, b, isDefault = DUnitFrames:GetBorderColor(unit, threatBorder)
 			if r and g and b and not isDefault then
 				threatBorder:SetVertexColor(r, g, b, 1)
@@ -1193,7 +1229,7 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 			return
 		end
 		if not cfg.customThreat then return end
-		if not DUnitFrames:GetConfig("showthreat", true) or not UnitExists(unit) then
+		if not DUnitFrames:GetConfig("showthreat", true) or not SafeUnitExists(unit) then
 			if customThreatText then customThreatText:SetText("") end
 			return
 		end
@@ -1289,7 +1325,7 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 
 	local function ApplyModernBarsLayout()
 		local main = frame.TargetFrameContent and frame.TargetFrameContent.TargetFrameContentMain
-		local class = UnitExists(unit) and UnitClassification(unit) or "normal"
+		local class = SafeUnitExists(unit) and UnitClassification(unit) or "normal"
 		if DUnitFrames:CanAccessValue(class) and class == "minus" then
 			UpdateModernSpacer(true, false)
 			return
@@ -1364,7 +1400,7 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 		if isModern then
 			local main = frame.TargetFrameContent and frame.TargetFrameContent.TargetFrameContentMain
 			if main and main.ReputationColor then main.ReputationColor:SetAlpha(0) end
-			local class = UnitExists(unit) and UnitClassification(unit) or "normal"
+			local class = SafeUnitExists(unit) and UnitClassification(unit) or "normal"
 			local isMinus = DUnitFrames:CanAccessValue(class) and class == "minus"
 			local _, _, _, fullBar = DUnitFrames:GetModernBarLayout()
 			UpdateModernSpacer(isMinus, fullBar)
