@@ -357,6 +357,33 @@ local function ApplyModernHealthBar(bar, entry, unit, customPath)
 	bar:SetStatusBarColor(r, g, b)
 end
 
+local function GetModernManaAtlas(bar, unit, entry)
+	if entry.lastNativeTex and AtlasExists(entry.lastNativeTex) then return entry.lastNativeTex, false end
+	if unit and UnitExists(unit) and PowerBarColor then
+		local powerType, powerToken, altR = UnitPowerType(unit)
+		if DUnitFrames:CanAccessValues(powerType, powerToken) then
+			local info = PowerBarColor[powerToken] or PowerBarColor[powerType]
+			local uf = bar.unitFrame
+			local frameType = uf and uf.frameType
+			local portraitType = uf and uf.portrait and "PortraitOn" or "PortraitOff"
+			if info and frameType and info.atlasElementName then
+				local classRes = ""
+				if frameType == "Player" and uf.state == "player" and uf.activeAlternatePowerBar and info.hasClassResourceVariant then classRes = "-ClassResource" end
+				local vehicleText = (frameType == "Party" and uf.state == "vehicle") and "-Vehicle" or ""
+				local candidate = "UI-HUD-UnitFrame-" .. frameType .. "-" .. portraitType .. vehicleText .. classRes .. "-Bar-" .. info.atlasElementName
+				if AtlasExists(candidate) then return candidate, false end
+			end
+			if info and info.atlas and AtlasExists(info.atlas) then return info.atlas, false end
+			if frameType and DUnitFrames:CanAccessValue(altR) and altR then
+				local statusCandidate = "UI-HUD-UnitFrame-" .. frameType .. "-" .. portraitType .. "-Bar-Mana-Status"
+				if AtlasExists(statusCandidate) then return statusCandidate, true end
+			end
+		end
+	end
+	if entry.defaultAtlas and AtlasExists(entry.defaultAtlas) then return entry.defaultAtlas, false end
+	return nil, false
+end
+
 local function ApplyModernManaBar(bar, entry, unit, customPath, restoreDefault)
 	if customPath then
 		bar:SetStatusBarTexture(customPath)
@@ -366,11 +393,15 @@ local function ApplyModernManaBar(bar, entry, unit, customPath, restoreDefault)
 		return
 	end
 	if restoreDefault then
-		if UnitFrameManaBar_UpdateType then
-			UnitFrameManaBar_UpdateType(bar)
-		elseif entry.defaultAtlas and AtlasExists(entry.defaultAtlas) then
-			bar:SetStatusBarTexture(entry.defaultAtlas)
-			bar:SetStatusBarColor(1, 1, 1)
+		local atlas, useAltColor = GetModernManaAtlas(bar, unit, entry)
+		if atlas then
+			bar:SetStatusBarTexture(atlas)
+			if useAltColor then
+				local r, g, b = DUnitFrames:GetPowerColor(unit)
+				bar:SetStatusBarColor(r, g, b)
+			else
+				bar:SetStatusBarColor(1, 1, 1)
+			end
 		end
 	end
 	ApplyTextureMask(bar, entry.mask, nil)
@@ -430,9 +461,20 @@ function DUnitFrames:RegisterStatusBar(bar, opts)
 		["getDefaultAtlas"] = opts.getDefaultAtlas,
 		["getStatusAtlas"] = opts.getStatusAtlas
 	}
+	local initTex = bar.GetStatusBarTexture and bar:GetStatusBarTexture()
+	if initTex and initTex.GetAtlas then
+		local initAtlas = initTex:GetAtlas()
+		if DUnitFrames:CanAccessValue(initAtlas) and type(initAtlas) == "string" and initAtlas ~= "" then entry.lastNativeTex = initAtlas end
+	end
 	st.barEntry = entry
 	tinsert(statusBarRegistry, entry)
-	DUnitFrames:SafeHook(bar, "SetStatusBarTexture", function() DUnitFrames:ApplyStatusBarEntry(entry) end)
+	DUnitFrames:SafeHook(bar, "SetStatusBarTexture", function(sel, tex)
+		local locks = lockMap[sel]
+		if not (locks and locks.statusBar) and DUnitFrames:CanAccessValue(tex) and type(tex) == "string" and tex ~= "" and not string.find(tex, MEDIA_PATH, 1, true) then
+			entry.lastNativeTex = tex
+		end
+		DUnitFrames:ApplyStatusBarEntry(entry)
+	end)
 	if entry.isHealth then
 		DUnitFrames:SafeHook(bar, "SetStatusBarColor", function(sel, oR, oG, oB)
 			DUnitFrames:WithLock(sel, "statusBar", function()
@@ -600,6 +642,14 @@ function DUnitFrames:UpdateBarTextures()
 	if DUnitFrames.UpdateAlternateManaBar then DUnitFrames:UpdateAlternateManaBar() end
 end
 
+local function CanRefreshBarText(bar)
+	if not bar then return false end
+	local v = bar.GetValue and bar:GetValue() or nil
+	local vmin, vmax
+	if bar.GetMinMaxValues then vmin, vmax = bar:GetMinMaxValues() end
+	return DUnitFrames:CanAccessValues(v, vmin, vmax)
+end
+
 function DUnitFrames:UpdateStatusBarTexts()
 	local refreshedBars = {}
 	for i = 1, #statusTextRegistry do
@@ -607,10 +657,12 @@ function DUnitFrames:UpdateStatusBarTexts()
 		local bar = entry.bar
 		if bar and not refreshedBars[bar] then
 			refreshedBars[bar] = true
-			if bar.UpdateTextString then
-				bar:UpdateTextString()
-			elseif TextStatusBar_UpdateTextString then
-				TextStatusBar_UpdateTextString(bar)
+			if CanRefreshBarText(bar) then
+				if bar.UpdateTextString then
+					bar:UpdateTextString()
+				elseif TextStatusBar_UpdateTextString then
+					TextStatusBar_UpdateTextString(bar)
+				end
 			end
 		elseif not bar and entry.fontString then
 			local txt = entry.fontString:GetText()
