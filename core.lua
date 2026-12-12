@@ -493,38 +493,85 @@ function DUnitFrames:RegisterStatusBar(bar, opts)
 	DUnitFrames:ApplyStatusBarEntry(entry)
 end
 
-function DUnitFrames:HookStatusBarText(fontString, getValues, bar)
+local function ApplySecretTextForSlot(sel, entry)
+	local unit = ResolveUnit(entry)
+	if not unit or not UnitExists(unit) then return end
+	local cur, max = entry.getValues()
+	local slot = entry.slot
+	local displayMode = GetCVar("statusTextDisplay")
+	if slot == "left" then
+		if displayMode == "BOTH" then DUnitFrames:ApplyFormattedPercent(sel, unit, entry.isHealth, cur, max) end
+	elseif slot == "right" then
+		if displayMode == "BOTH" then
+			local formatted = DUnitFrames:NN(cur)
+			if formatted ~= nil then sel:SetFormattedText("%s", formatted) end
+		end
+	elseif slot == "center" then
+		if displayMode == "PERCENT" then
+			DUnitFrames:ApplyFormattedPercent(sel, unit, entry.isHealth, cur, max)
+		elseif displayMode == "NUMERIC" or displayMode == "NONE" then
+			local curStr = DUnitFrames:NN(cur)
+			local maxStr = DUnitFrames:NN(max)
+			if curStr ~= nil and maxStr ~= nil then sel:SetFormattedText("%s / %s", curStr, maxStr) end
+		end
+	end
+end
+
+local function ApplyStatusTextEntry(sel, entry, text)
+	DUnitFrames:WithLock(sel, "setText", function()
+		DUnitFrames:SetFont(sel)
+		if text ~= nil and DUnitFrames:CanAccessValue(text) then
+			if type(text) ~= "string" or text == "" or not string.find(text, "%d") then return end
+			local cur, max = entry.getValues()
+			if DUnitFrames:CanAccessValues(cur, max) then
+				local newText = DUnitFrames:ModifyText(text, cur, max)
+				if newText ~= text then sel:SetText(newText) end
+				return
+			end
+		end
+		if entry.slot then ApplySecretTextForSlot(sel, entry) end
+	end)
+end
+
+function DUnitFrames:HookStatusBarText(fontString, getValues, bar, opts)
 	if not fontString then return end
 	local st = DUnitFrames:GetState(fontString)
 	if st.statusTextEntry then
 		st.statusTextEntry.getValues = getValues
 		st.statusTextEntry.bar = bar
+		if opts then
+			st.statusTextEntry.slot = opts.slot
+			st.statusTextEntry.unit = opts.unit
+			st.statusTextEntry.getUnit = opts.getUnit
+			st.statusTextEntry.isHealth = opts.isHealth == true
+		end
 		return
 	end
 	local entry = {
 		["fontString"] = fontString,
 		["getValues"] = getValues,
-		["bar"] = bar
+		["bar"] = bar,
+		["slot"] = opts and opts.slot or nil,
+		["unit"] = opts and opts.unit or nil,
+		["getUnit"] = opts and opts.getUnit or nil,
+		["isHealth"] = opts and opts.isHealth == true or false
 	}
 	st.statusTextEntry = entry
 	tinsert(statusTextRegistry, entry)
-	DUnitFrames:SafeHook(fontString, "SetText", function(sel, text)
-		DUnitFrames:WithLock(sel, "setText", function()
-			DUnitFrames:SetFont(sel)
-			local cur, max = entry.getValues()
-			local newText = DUnitFrames:ModifyText(text, cur, max)
-			if DUnitFrames:CanAccessValues(text, newText) and newText ~= text then sel:SetText(newText) end
-		end)
-	end)
+	DUnitFrames:SafeHook(fontString, "SetText", function(sel, text) ApplyStatusTextEntry(sel, entry, text) end)
 	DUnitFrames:SetFont(fontString)
 	local existing = fontString:GetText()
-	if DUnitFrames:CanAccessValue(existing) and existing and existing ~= "" then fontString:SetText(existing) end
+	if not DUnitFrames:CanAccessValue(existing) then
+		if fontString:IsShown() then ApplyStatusTextEntry(fontString, entry, nil) end
+	elseif existing and existing ~= "" then
+		fontString:SetText(existing)
+	end
 end
 
 function DUnitFrames:HookManaTextVisibility(fontString)
 	if not fontString then return end
 	DUnitFrames:SafeHook(fontString, "Show", function(sel)
-		if not DUnitFrames:IsModernUnitFrames() and DUnitFrames:HPHeight() >= 32 then sel:Hide() end
+		if DUnitFrames:HPHeight() >= 32 then sel:Hide() end
 	end)
 end
 
@@ -655,18 +702,24 @@ function DUnitFrames:UpdateStatusBarTexts()
 	for i = 1, #statusTextRegistry do
 		local entry = statusTextRegistry[i]
 		local bar = entry.bar
-		if bar and not refreshedBars[bar] then
-			refreshedBars[bar] = true
-			if CanRefreshBarText(bar) then
+		if bar and CanRefreshBarText(bar) then
+			if not refreshedBars[bar] then
+				refreshedBars[bar] = true
 				if bar.UpdateTextString then
 					bar:UpdateTextString()
 				elseif TextStatusBar_UpdateTextString then
 					TextStatusBar_UpdateTextString(bar)
 				end
 			end
-		elseif not bar and entry.fontString then
-			local txt = entry.fontString:GetText()
-			if DUnitFrames:CanAccessValue(txt) and txt then entry.fontString:SetText(txt) end
+		elseif entry.fontString and entry.fontString:IsShown() then
+			local existing = entry.fontString:GetText()
+			if entry.slot then
+				if not DUnitFrames:CanAccessValue(existing) or (type(existing) == "string" and string.find(existing, "%d") ~= nil) then
+					ApplyStatusTextEntry(entry.fontString, entry, nil)
+				end
+			elseif DUnitFrames:CanAccessValue(existing) and existing then
+				entry.fontString:SetText(existing)
+			end
 		end
 	end
 	if DUnitFrames.UpdateAlternateManaBar then DUnitFrames:UpdateAlternateManaBar() end
@@ -879,19 +932,19 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 	end
 
 	local function HookLegacyBarTextSet(lText, rText, cText, mL, mR, mC)
-		if lText then DUnitFrames:HookStatusBarText(lText, GetHealthValues, healthBar) end
-		if rText then DUnitFrames:HookStatusBarText(rText, GetHealthValues, healthBar) end
-		if cText then DUnitFrames:HookStatusBarText(cText, GetHealthValues, healthBar) end
+		if lText then DUnitFrames:HookStatusBarText(lText, GetHealthValues, healthBar, {["slot"] = "left", ["unit"] = unit, ["isHealth"] = true}) end
+		if rText then DUnitFrames:HookStatusBarText(rText, GetHealthValues, healthBar, {["slot"] = "right", ["unit"] = unit, ["isHealth"] = true}) end
+		if cText then DUnitFrames:HookStatusBarText(cText, GetHealthValues, healthBar, {["slot"] = "center", ["unit"] = unit, ["isHealth"] = true}) end
 		if mL then
-			DUnitFrames:HookStatusBarText(mL, GetPowerValues, manaBar)
+			DUnitFrames:HookStatusBarText(mL, GetPowerValues, manaBar, {["slot"] = "left", ["unit"] = unit, ["isHealth"] = false})
 			DUnitFrames:HookManaTextVisibility(mL)
 		end
 		if mR then
-			DUnitFrames:HookStatusBarText(mR, GetPowerValues, manaBar)
+			DUnitFrames:HookStatusBarText(mR, GetPowerValues, manaBar, {["slot"] = "right", ["unit"] = unit, ["isHealth"] = false})
 			DUnitFrames:HookManaTextVisibility(mR)
 		end
 		if mC then
-			DUnitFrames:HookStatusBarText(mC, GetPowerValues, manaBar)
+			DUnitFrames:HookStatusBarText(mC, GetPowerValues, manaBar, {["slot"] = "center", ["unit"] = unit, ["isHealth"] = false})
 			DUnitFrames:HookManaTextVisibility(mC)
 		end
 	end
@@ -952,12 +1005,21 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 	if totBorderTex then DUnitFrames:RegisterBorderTexture(totBorderTex, totUnit, isModern) end
 
 	if isModern then
-		if healthTexts.left then DUnitFrames:HookStatusBarText(healthTexts.left, GetHealthValues, healthBar) end
-		if healthTexts.right then DUnitFrames:HookStatusBarText(healthTexts.right, GetHealthValues, healthBar) end
-		if healthTexts.center then DUnitFrames:HookStatusBarText(healthTexts.center, GetHealthValues, healthBar) end
-		if manaTexts.left then DUnitFrames:HookStatusBarText(manaTexts.left, GetPowerValues, manaBar) end
-		if manaTexts.right then DUnitFrames:HookStatusBarText(manaTexts.right, GetPowerValues, manaBar) end
-		if manaTexts.center then DUnitFrames:HookStatusBarText(manaTexts.center, GetPowerValues, manaBar) end
+		if healthTexts.left then DUnitFrames:HookStatusBarText(healthTexts.left, GetHealthValues, healthBar, {["slot"] = "left", ["unit"] = unit, ["isHealth"] = true}) end
+		if healthTexts.right then DUnitFrames:HookStatusBarText(healthTexts.right, GetHealthValues, healthBar, {["slot"] = "right", ["unit"] = unit, ["isHealth"] = true}) end
+		if healthTexts.center then DUnitFrames:HookStatusBarText(healthTexts.center, GetHealthValues, healthBar, {["slot"] = "center", ["unit"] = unit, ["isHealth"] = true}) end
+		if manaTexts.left then
+			DUnitFrames:HookStatusBarText(manaTexts.left, GetPowerValues, manaBar, {["slot"] = "left", ["unit"] = unit, ["isHealth"] = false})
+			DUnitFrames:HookManaTextVisibility(manaTexts.left)
+		end
+		if manaTexts.right then
+			DUnitFrames:HookStatusBarText(manaTexts.right, GetPowerValues, manaBar, {["slot"] = "right", ["unit"] = unit, ["isHealth"] = false})
+			DUnitFrames:HookManaTextVisibility(manaTexts.right)
+		end
+		if manaTexts.center then
+			DUnitFrames:HookStatusBarText(manaTexts.center, GetPowerValues, manaBar, {["slot"] = "center", ["unit"] = unit, ["isHealth"] = false})
+			DUnitFrames:HookManaTextVisibility(manaTexts.center)
+		end
 	else
 		ResolveLegacyTextSets()
 		C_Timer.After(3, function()
@@ -991,8 +1053,9 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 		if not isModern then
 			if healthBar then DUnitFrames:LayoutBarTexts(healthTexts.left, healthTexts.right, healthTexts.center, healthBar, true, cfg.rightInset or -3) end
 			if manaBar then DUnitFrames:LayoutBarTexts(manaTexts.left, manaTexts.right, manaTexts.center, manaBar, false, cfg.rightInset or -3) end
-		elseif healthBar then
-			DUnitFrames:LayoutBarTexts(healthTexts.left, healthTexts.right, healthTexts.center, healthBar, true, -5)
+		else
+			if healthBar then DUnitFrames:LayoutBarTexts(healthTexts.left, healthTexts.right, healthTexts.center, healthBar, true, -5) end
+			if manaBar then DUnitFrames:LayoutBarTexts(manaTexts.left, manaTexts.right, manaTexts.center, manaBar, false, -5) end
 		end
 		if nameFS then
 			local st = DUnitFrames:GetState(nameFS)
@@ -1036,6 +1099,7 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 
 	function ctrl:UpdateTexture()
 		if isModern then
+			ctrl:UpdateBars()
 			for i = 1, #borderTextures do
 				local st = DUnitFrames:GetState(borderTextures[i])
 				if st.borderEntry then DUnitFrames:ApplyBorderEntry(st.borderEntry) end
@@ -1091,12 +1155,45 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 	end
 
 	function ctrl:UpdateBars()
-		if isModern then
-			ctrl:UpdateTexture()
-			return
-		end
 		local hpH = DUnitFrames:HPHeight()
 		local manaH = math.max(1, 38 - hpH)
+		if isModern then
+			local container = frame.TargetFrameContainer
+			local main = frame.TargetFrameContent and frame.TargetFrameContent.TargetFrameContentMain
+			local contextual = frame.TargetFrameContent and frame.TargetFrameContent.TargetFrameContentContextual
+			local class = UnitExists(unit) and UnitClassification(unit) or "normal"
+			if DUnitFrames:CanAccessValue(class) and class == "minus" then return end
+			if main and main.ReputationColor then main.ReputationColor:SetAlpha(0) end
+			local baseLevel = container and container.GetFrameLevel and container:GetFrameLevel() or nil
+			if healthContainer and main then
+				healthContainer:ClearAllPoints()
+				healthContainer:SetPoint("TOPLEFT", main, "TOPLEFT", DUnitFrames:IsForever() and 22 or 23, -32)
+				healthContainer:SetSize(124, hpH)
+				if baseLevel and healthContainer.SetFrameLevel then healthContainer:SetFrameLevel(baseLevel + 1) end
+				if healthBar then
+					healthBar:ClearAllPoints()
+					healthBar:SetAllPoints(healthContainer)
+				end
+				if healthContainer.HealthBarMask then
+					healthContainer.HealthBarMask:ClearAllPoints()
+					healthContainer.HealthBarMask:SetPoint("TOPLEFT", healthContainer, "TOPLEFT", -1, 6)
+					healthContainer.HealthBarMask:SetSize(128, hpH + 12)
+				end
+			end
+			if manaBar and healthContainer then
+				manaBar:ClearAllPoints()
+				manaBar:SetPoint("TOPLEFT", healthContainer, "BOTTOMLEFT", 0, -1)
+				manaBar:SetSize(124, manaH)
+				if baseLevel and manaBar.SetFrameLevel then manaBar:SetFrameLevel(baseLevel + 1) end
+				if manaBar.ManaBarMask then
+					manaBar.ManaBarMask:ClearAllPoints()
+					manaBar.ManaBarMask:SetPoint("TOPLEFT", manaBar, "TOPLEFT", -1, 3)
+					manaBar.ManaBarMask:SetSize(128, manaH + 6)
+				end
+			end
+			if baseLevel and contextual and contextual.SetFrameLevel then contextual:SetFrameLevel(baseLevel + 3) end
+			return
+		end
 		local isClassic = DUnitFrames:IsClassicOffset()
 		if healthBar then
 			DUnitFrames:WithLock(healthBar, "layout", function()

@@ -17,6 +17,15 @@ local inVehicleEvent = false
 local fadeFrame = nil
 local currentAlpha = 1
 local targetAlpha = 1
+local secretPollElapsed = 0
+
+local fullResourceCurve = nil
+if C_CurveUtil and C_CurveUtil.CreateCurve and Enum and Enum.LuaCurveType and Enum.LuaCurveType.Step then
+	fullResourceCurve = C_CurveUtil.CreateCurve()
+	fullResourceCurve:SetType(Enum.LuaCurveType.Step)
+	fullResourceCurve:AddPoint(0, 1)
+	fullResourceCurve:AddPoint(1, 0)
+end
 
 local function GetPlayerUnit()
 	return (PlayerFrame and PlayerFrame.unit) or "player"
@@ -67,28 +76,36 @@ local function IsPlayerFrameHovered()
 	return false
 end
 
-local function ShouldHidePlayerFrame()
-	if not DUnitFrames:GetConfig("hidewhenfull", false) then return false end
-	if not PlayerFrame then return false end
-	if UnitAffectingCombat and UnitAffectingCombat("player") then return false end
-	if UnitExists("target") then return false end
-	if IsPlayerFrameHovered() then return false end
+local function EvaluateHideWhenFull()
+	if not DUnitFrames:GetConfig("hidewhenfull", false) then return false, false end
+	if not PlayerFrame then return false, false end
+	if UnitAffectingCombat and UnitAffectingCombat("player") then return false, false end
+	if UnitExists("target") then return false, false end
+	if IsPlayerFrameHovered() then return false, false end
 
 	local hp = UnitHealth("player")
 	local hpMax = UnitHealthMax("player")
-	if not DUnitFrames:CanAccessValues(hp, hpMax) or hp < hpMax then return false end
+	if not DUnitFrames:CanAccessValues(hp, hpMax) then return nil, true end
+	if hp < hpMax then return false, false end
 
 	local manaCur = UnitPower("player", Enum.PowerType.Mana)
 	local manaMax = UnitPowerMax("player", Enum.PowerType.Mana)
-	if not DUnitFrames:CanAccessValues(manaCur, manaMax) then return false end
-	if manaMax > 0 and manaCur < manaMax then return false end
+	if not DUnitFrames:CanAccessValues(manaCur, manaMax) then return nil, true end
+	if manaMax > 0 and manaCur < manaMax then return false, false end
 
 	local energyCur = UnitPower("player", Enum.PowerType.Energy)
 	local energyMax = UnitPowerMax("player", Enum.PowerType.Energy)
-	if not DUnitFrames:CanAccessValues(energyCur, energyMax) then return false end
-	if energyMax > 0 and energyCur < energyMax then return false end
+	if not DUnitFrames:CanAccessValues(energyCur, energyMax) then return nil, true end
+	if energyMax > 0 and energyCur < energyMax then return false, false end
 
-	return true
+	return true, false
+end
+
+local function SecretHideOnUpdate(_, elapsed)
+	secretPollElapsed = secretPollElapsed + elapsed
+	if secretPollElapsed < 0.1 then return end
+	secretPollElapsed = 0
+	DUnitFrames:UpdateHideWhenFull()
 end
 
 local function FadeOnUpdate(sel, elapsed)
@@ -111,8 +128,34 @@ function DUnitFrames:UpdateHideWhenFull()
 		PlayerFrame:SetAlpha(1)
 		return
 	end
-	targetAlpha = ShouldHidePlayerFrame() and 0 or 1
-	if currentAlpha ~= targetAlpha and fadeFrame then fadeFrame:SetScript("OnUpdate", FadeOnUpdate) end
+	local shouldHide, isSecret = EvaluateHideWhenFull()
+	if isSecret then
+		if fullResourceCurve and UnitHealthPercent then
+			local secretAlpha = UnitHealthPercent("player", true, fullResourceCurve)
+			PlayerFrame:SetAlpha(secretAlpha)
+		else
+			PlayerFrame:SetAlpha(1)
+		end
+		if fadeFrame and fadeFrame:GetScript("OnUpdate") ~= SecretHideOnUpdate then
+			secretPollElapsed = 0
+			fadeFrame:SetScript("OnUpdate", SecretHideOnUpdate)
+		end
+		return
+	end
+	if fullResourceCurve and UnitHealthPercent and not DUnitFrames:CanAccessValue(UnitHealth("player")) then
+		PlayerFrame:SetAlpha(1)
+		if fadeFrame and fadeFrame:GetScript("OnUpdate") ~= SecretHideOnUpdate then
+			secretPollElapsed = 0
+			fadeFrame:SetScript("OnUpdate", SecretHideOnUpdate)
+		end
+		return
+	end
+	targetAlpha = shouldHide and 0 or 1
+	if currentAlpha ~= targetAlpha and fadeFrame then
+		fadeFrame:SetScript("OnUpdate", FadeOnUpdate)
+	elseif fadeFrame and fadeFrame:GetScript("OnUpdate") == SecretHideOnUpdate then
+		fadeFrame:SetScript("OnUpdate", nil)
+	end
 end
 
 local function SetupHideWhenFull()
@@ -224,20 +267,56 @@ local function SetupAlternateManaBar()
 end
 
 function DUnitFrames:UpdatePlayerFrameLayout()
-	if not isModern then
-		if healthBar then DUnitFrames:LayoutBarTexts(healthTexts.left, healthTexts.right, healthTexts.center, healthBar, true, -2) end
-		if manaBar then DUnitFrames:LayoutBarTexts(manaTexts.left, manaTexts.right, manaTexts.center, manaBar, false, -2) end
-	elseif healthBar then
-		DUnitFrames:LayoutBarTexts(healthTexts.left, healthTexts.right, healthTexts.center, healthBar, true, -2)
-	end
+	if healthBar then DUnitFrames:LayoutBarTexts(healthTexts.left, healthTexts.right, healthTexts.center, healthBar, true, -2) end
+	if manaBar then DUnitFrames:LayoutBarTexts(manaTexts.left, manaTexts.right, manaTexts.center, manaBar, false, -2) end
 	if PlayerName then
 		local st = DUnitFrames:GetState(PlayerName)
 		if st.nameEntry then DUnitFrames:PositionNameEntry(st.nameEntry) end
 	end
 end
 
+local function ApplyModernPlayerBars()
+	if IsPlayerInVehicle() then return end
+	local container = PlayerFrame and PlayerFrame.PlayerFrameContainer
+	local main = PlayerFrame and PlayerFrame.PlayerFrameContent and PlayerFrame.PlayerFrameContent.PlayerFrameContentMain
+	local contextual = PlayerFrame and PlayerFrame.PlayerFrameContent and PlayerFrame.PlayerFrameContent.PlayerFrameContentContextual
+	local hpH = DUnitFrames:HPHeight()
+	local manaH = math.max(1, 38 - hpH)
+	local x = DUnitFrames:IsForever() and 87 or 85
+	local w = 122
+	local baseLevel = container and container.GetFrameLevel and container:GetFrameLevel() or nil
+	if healthContainer and main then
+		healthContainer:ClearAllPoints()
+		healthContainer:SetPoint("TOPLEFT", main, "TOPLEFT", x, -32)
+		healthContainer:SetSize(w, hpH)
+		if baseLevel and healthContainer.SetFrameLevel then healthContainer:SetFrameLevel(baseLevel + 1) end
+		if healthBar then
+			healthBar:ClearAllPoints()
+			healthBar:SetAllPoints(healthContainer)
+		end
+		if healthContainer.HealthBarMask then
+			healthContainer.HealthBarMask:ClearAllPoints()
+			healthContainer.HealthBarMask:SetPoint("TOPLEFT", healthContainer, "TOPLEFT", -2, 6)
+			healthContainer.HealthBarMask:SetSize(w + 4, hpH + 12)
+		end
+	end
+	if manaBar and healthContainer then
+		manaBar:ClearAllPoints()
+		manaBar:SetPoint("TOPLEFT", healthContainer, "BOTTOMLEFT", 0, -1)
+		manaBar:SetSize(w, manaH)
+		if baseLevel and manaBar.SetFrameLevel then manaBar:SetFrameLevel(baseLevel + 1) end
+		if manaBar.ManaBarMask then
+			manaBar.ManaBarMask:ClearAllPoints()
+			manaBar.ManaBarMask:SetPoint("TOPLEFT", manaBar, "TOPLEFT", -2, 2)
+			manaBar.ManaBarMask:SetSize(w + 4, manaH + 4)
+		end
+	end
+	if baseLevel and contextual and contextual.SetFrameLevel then contextual:SetFrameLevel(baseLevel + 3) end
+end
+
 function DUnitFrames:UpdatePlayerFrame()
 	if isModern then
+		ApplyModernPlayerBars()
 		for i = 1, #borderTextures do
 			local st = DUnitFrames:GetState(borderTextures[i])
 			if st.borderEntry then DUnitFrames:ApplyBorderEntry(st.borderEntry) end
@@ -445,19 +524,19 @@ function DUnitFrames:PlayerFrameSetup()
 		DUnitFrames:RegisterBorderTexture(borderTextures[i], GetPlayerUnit, isModern)
 	end
 
-	if healthTexts.left then DUnitFrames:HookStatusBarText(healthTexts.left, GetHealthValues, healthBar) end
-	if healthTexts.right then DUnitFrames:HookStatusBarText(healthTexts.right, GetHealthValues, healthBar) end
-	if healthTexts.center then DUnitFrames:HookStatusBarText(healthTexts.center, GetHealthValues, healthBar) end
+	if healthTexts.left then DUnitFrames:HookStatusBarText(healthTexts.left, GetHealthValues, healthBar, {["slot"] = "left", ["getUnit"] = GetPlayerUnit, ["isHealth"] = true}) end
+	if healthTexts.right then DUnitFrames:HookStatusBarText(healthTexts.right, GetHealthValues, healthBar, {["slot"] = "right", ["getUnit"] = GetPlayerUnit, ["isHealth"] = true}) end
+	if healthTexts.center then DUnitFrames:HookStatusBarText(healthTexts.center, GetHealthValues, healthBar, {["slot"] = "center", ["getUnit"] = GetPlayerUnit, ["isHealth"] = true}) end
 	if manaTexts.left then
-		DUnitFrames:HookStatusBarText(manaTexts.left, GetPowerValues, manaBar)
+		DUnitFrames:HookStatusBarText(manaTexts.left, GetPowerValues, manaBar, {["slot"] = "left", ["getUnit"] = GetPlayerUnit, ["isHealth"] = false})
 		DUnitFrames:HookManaTextVisibility(manaTexts.left)
 	end
 	if manaTexts.right then
-		DUnitFrames:HookStatusBarText(manaTexts.right, GetPowerValues, manaBar)
+		DUnitFrames:HookStatusBarText(manaTexts.right, GetPowerValues, manaBar, {["slot"] = "right", ["getUnit"] = GetPlayerUnit, ["isHealth"] = false})
 		DUnitFrames:HookManaTextVisibility(manaTexts.right)
 	end
 	if manaTexts.center then
-		DUnitFrames:HookStatusBarText(manaTexts.center, GetPowerValues, manaBar)
+		DUnitFrames:HookStatusBarText(manaTexts.center, GetPowerValues, manaBar, {["slot"] = "center", ["getUnit"] = GetPlayerUnit, ["isHealth"] = false})
 		DUnitFrames:HookManaTextVisibility(manaTexts.center)
 	end
 
@@ -476,6 +555,7 @@ function DUnitFrames:PlayerFrameSetup()
 	if isModern then
 		if PlayerFrame_UpdateHealthBarVisuals then
 			hooksecurefunc("PlayerFrame_UpdateHealthBarVisuals", function()
+				ApplyModernPlayerBars()
 				if healthBar then
 					local st = DUnitFrames:GetState(healthBar)
 					if st.barEntry then DUnitFrames:ApplyStatusBarEntry(st.barEntry) end
@@ -485,6 +565,7 @@ function DUnitFrames:PlayerFrameSetup()
 		end
 		if PlayerFrame_UpdateManaBarVisuals then
 			hooksecurefunc("PlayerFrame_UpdateManaBarVisuals", function()
+				ApplyModernPlayerBars()
 				if manaBar then
 					local st = DUnitFrames:GetState(manaBar)
 					if st.barEntry then DUnitFrames:ApplyStatusBarEntry(st.barEntry) end

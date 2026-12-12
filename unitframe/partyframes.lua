@@ -103,15 +103,15 @@ local function SetupModernMemberFrame(memberFrame)
 	if memberFrame.PetFrame and memberFrame.PetFrame.Texture then DUnitFrames:RegisterBorderTexture(memberFrame.PetFrame.Texture, GetPetUnit, true) end
 
 	if healthContainer then
-		if healthContainer.LeftText then DUnitFrames:HookStatusBarText(healthContainer.LeftText, GetHealthValues, healthBar) end
-		if healthContainer.RightText then DUnitFrames:HookStatusBarText(healthContainer.RightText, GetHealthValues, healthBar) end
-		if healthContainer.CenterText then DUnitFrames:HookStatusBarText(healthContainer.CenterText, GetHealthValues, healthBar) end
+		if healthContainer.LeftText then DUnitFrames:HookStatusBarText(healthContainer.LeftText, GetHealthValues, healthBar, {["slot"] = "left", ["getUnit"] = GetUnit, ["isHealth"] = true}) end
+		if healthContainer.RightText then DUnitFrames:HookStatusBarText(healthContainer.RightText, GetHealthValues, healthBar, {["slot"] = "right", ["getUnit"] = GetUnit, ["isHealth"] = true}) end
+		if healthContainer.CenterText then DUnitFrames:HookStatusBarText(healthContainer.CenterText, GetHealthValues, healthBar, {["slot"] = "center", ["getUnit"] = GetUnit, ["isHealth"] = true}) end
 	end
 
 	if manaBar then
-		if manaBar.LeftText then DUnitFrames:HookStatusBarText(manaBar.LeftText, GetPowerValues, manaBar) end
-		if manaBar.RightText then DUnitFrames:HookStatusBarText(manaBar.RightText, GetPowerValues, manaBar) end
-		if manaBar.CenterText then DUnitFrames:HookStatusBarText(manaBar.CenterText, GetPowerValues, manaBar) end
+		if manaBar.LeftText then DUnitFrames:HookStatusBarText(manaBar.LeftText, GetPowerValues, manaBar, {["slot"] = "left", ["getUnit"] = GetUnit, ["isHealth"] = false}) end
+		if manaBar.RightText then DUnitFrames:HookStatusBarText(manaBar.RightText, GetPowerValues, manaBar, {["slot"] = "right", ["getUnit"] = GetUnit, ["isHealth"] = false}) end
+		if manaBar.CenterText then DUnitFrames:HookStatusBarText(manaBar.CenterText, GetPowerValues, manaBar, {["slot"] = "center", ["getUnit"] = GetUnit, ["isHealth"] = false}) end
 	end
 
 	if nameFS then

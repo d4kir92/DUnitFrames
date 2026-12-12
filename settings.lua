@@ -1,15 +1,122 @@
 local _, DUnitFrames = ...
 
 local ICON = DUnitFrames:GetAddonIcon()
-local DEFAULT_WIDTH = 520
+local DEFAULT_WIDTH = 620
 local DEFAULT_HEIGHT = 560
 local DEFAULT_FONT_SIZE = 12
+
+local LANGUAGES = {{"English", "enUS"}, {"Deutsch", "deDE"}, {"Español (España)", "esES"}, {"Español (México)", "esMX"}, {"Français", "frFR"}, {"Italiano", "itIT"}, {"한국어", "koKR"}, {"Português (Brasil)", "ptBR"}, {"Русский", "ruRU"}, {"简体中文", "zhCN"}, {"繁體中文", "zhTW"}}
+local languageNames = {}
+for _, info in ipairs(LANGUAGES) do
+	languageNames[info[2]] = info[1]
+end
 
 local dufset = nil
 local dufsetting = false
 local DUFLoaded = false
 local fontStrings = {}
 local fontStringSizes = setmetatable({}, {__mode = "k"})
+local refreshLanguageButton = nil
+
+function DUnitFrames:GetLanguage()
+	local lang = type(DUFTAB) == "table" and DUFTAB["LANGUAGE"] or nil
+	if lang ~= nil and languageNames[lang] ~= nil then return lang end
+	local clientLocale = GetLocale and GetLocale() or "enUS"
+	if languageNames[clientLocale] ~= nil then return clientLocale end
+	return "enUS"
+end
+
+function DUnitFrames:GetLanguageName(lang)
+	lang = lang or DUnitFrames:GetLanguage()
+	return languageNames[lang] or lang
+end
+
+local libTrans = DUnitFrames.Trans
+if libTrans then
+	function DUnitFrames:Trans(key, lang, ...)
+		return libTrans(self, key, lang or DUnitFrames:GetLanguage(), ...)
+	end
+end
+
+function DUnitFrames:RefreshLanguage()
+	if dufset ~= nil then
+		if dufset.RefreshLanguage then dufset:RefreshLanguage() end
+		if refreshLanguageButton then refreshLanguageButton() end
+	end
+	if DUnitFrames.WhatsNew and DUnitFrames.WhatsNew.RefreshLanguage then DUnitFrames.WhatsNew:RefreshLanguage() end
+end
+
+function DUnitFrames:SetLanguage(lang)
+	if languageNames[lang] == nil or lang == DUnitFrames:GetLanguage() then return end
+	DUFTAB = DUFTAB or {}
+	local clientLocale = GetLocale and GetLocale() or "enUS"
+	if lang == clientLocale then
+		DUFTAB["LANGUAGE"] = nil
+	else
+		DUFTAB["LANGUAGE"] = lang
+	end
+	DUnitFrames:RefreshLanguage()
+end
+
+function DUnitFrames:AddLanguageButton(win)
+	if not win then return nil end
+	local function SelectLanguage(lang)
+		DUnitFrames:SetLanguage(lang)
+	end
+
+	local function LanguageMenu(_, root)
+		root:CreateTitle(DUnitFrames:Trans("LID_LANGUAGE"))
+		for _, info in ipairs(LANGUAGES) do
+			local lang = info[2]
+			root:CreateRadio(format("%s (%s)", info[1], lang), function() return DUnitFrames:GetLanguage() == lang end, function() SelectLanguage(lang) end)
+		end
+	end
+
+	local parent = win.titleBar or win
+	local button
+	if DUnitFrames:GetWoWBuild() == "RETAIL" and DUnitFrames.CheckTemplates and DUnitFrames:CheckTemplates("WowStyle1DropdownTemplate") then
+		button = CreateFrame("DropdownButton", nil, parent, "WowStyle1DropdownTemplate")
+		button:SetScale(0.8)
+		button:SetSize(162.5, 25)
+		button:SetPoint("TOPLEFT", parent, "TOPLEFT", 10, -1.25)
+		button:SetSelectionText(function() return DUnitFrames:GetLanguageName() end)
+		button:SetTooltip(function(tooltip) tooltip:SetText(DUnitFrames:Trans("LID_LANGUAGE")) end)
+		button:SetupMenu(LanguageMenu)
+	else
+		button = DUnitFrames.CreateButton and DUnitFrames:CreateButton(nil, parent) or CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+		button:SetSize(130, 20)
+		button:SetPoint("TOPLEFT", parent, "TOPLEFT", 7, -2)
+		button.Arrow = button:CreateTexture(nil, "OVERLAY")
+		button.Arrow:SetTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up")
+		button.Arrow:SetSize(16, 16)
+		button.Arrow:SetPoint("RIGHT", button, "RIGHT", -2, 0)
+		button:SetScript("OnClick", function(sel)
+			if MenuUtil and MenuUtil.CreateContextMenu then
+				MenuUtil.CreateContextMenu(sel, LanguageMenu)
+			else
+				local current = 1
+				for index, info in ipairs(LANGUAGES) do
+					if info[2] == DUnitFrames:GetLanguage() then current = index end
+				end
+				SelectLanguage(LANGUAGES[current % #LANGUAGES + 1][2])
+			end
+		end)
+		button:SetScript("OnEnter", function(sel)
+			GameTooltip:SetOwner(sel, "ANCHOR_RIGHT")
+			GameTooltip:SetText(DUnitFrames:Trans("LID_LANGUAGE"))
+			GameTooltip:Show()
+		end)
+		button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	end
+
+	local function RefreshButton()
+		if button.SetText then button:SetText(DUnitFrames:GetLanguageName()) end
+	end
+
+	RefreshButton()
+	win.Language = button
+	return RefreshButton
+end
 
 function DUnitFrames:GetFontFlags()
 	if DUnitFrames:GetConfig("outline", true) then return "THINOUTLINE" end
@@ -75,6 +182,10 @@ end
 function DUnitFrames:ToggleSettings()
 	if dufset == nil then return end
 	dufset:Toggle()
+end
+
+local function GetSettingsTitle()
+	return format("|T%d:16:16:0:0|t DUnitFrames by |cff55d2ffD4KiR|r v%s", ICON, DUnitFrames:GetVersion())
 end
 
 local function GetCollapsed(key)
@@ -183,22 +294,38 @@ end
 function DUnitFrames:InitSettings()
 	if dufsetting then return end
 	dufsetting = true
+
+	DUFTAB = DUFTAB or {}
+	DUFTAB["WHATSNEW"] = DUFTAB["WHATSNEW"] or {}
+	if DUnitFrames.CreateUIWhatsNew then
+		DUnitFrames.WhatsNew = DUnitFrames:CreateUIWhatsNew({
+			["name"] = "DUnitFramesWhatsNew",
+			["title"] = GetSettingsTitle(),
+			["db"] = DUFTAB["WHATSNEW"],
+			["since"] = "2026-12-12",
+			["getSettings"] = function() return dufset end,
+			["addLanguageButton"] = function(win) return DUnitFrames:AddLanguageButton(win) end
+		})
+	end
+
 	dufset = DUnitFrames:CreateUIWindow({
 		["name"] = "DUnitFramesSettings",
 		["pTab"] = {"CENTER"},
 		["width"] = DUnitFrames:GetConfig("WINDOWWIDTH", DEFAULT_WIDTH),
 		["height"] = DUnitFrames:GetConfig("WINDOWHEIGHT", DEFAULT_HEIGHT),
-		["minWidth"] = 360,
+		["minWidth"] = 420,
 		["minHeight"] = 240,
+		["navigation"] = true,
 		["onResize"] = function(width, height)
 			DUnitFrames:SetConfig("WINDOWWIDTH", width)
 			DUnitFrames:SetConfig("WINDOWHEIGHT", height)
 		end,
 		["getCollapsed"] = function(key) return GetCollapsed(key) end,
 		["setCollapsed"] = function(key, collapsed) SetCollapsed(key, collapsed) end,
-		["title"] = format("|T%d:16:16:0:0|t DUnitFrames by |cff55d2ffD4KiR|r v%s", ICON, DUnitFrames:GetVersion())
+		["title"] = GetSettingsTitle()
 	})
 
+	refreshLanguageButton = DUnitFrames:AddLanguageButton(dufset)
 	dufset:SuspendLayout()
 	dufset:AddSearch()
 	AddCategory("GENERAL")
@@ -209,6 +336,7 @@ function DUnitFrames:InitSettings()
 			DUnitFrames:HideMMBtn("DUnitFrames")
 		end
 	end)
+	if DUnitFrames.WhatsNew then DUnitFrames.WhatsNew:AddSettingsCheckbox(dufset) end
 
 	AddCategory("PORTRAIT")
 	AddDropdown("portraitmodeself", "Dark", PortraitChoices(), function() DUnitFrames:UpdatePortraits() end)
@@ -217,9 +345,7 @@ function DUnitFrames:InitSettings()
 	AddCategory("BARS")
 	AddDropdown("barmode", "Class+Status", Choices("Class+Status", "Class", "Status", "Default"), function() DUnitFrames:UpdateBarColors() end)
 	AddSlider("bartexture", 0, 0, 18, 1, function() DUnitFrames:UpdateBarTextures() end)
-	if not DUnitFrames:IsModernUnitFrames() then
-		AddSlider("hpheight", 27, 12, 27, 1, function() DUnitFrames:UpdateAllUnitFrames() end)
-	end
+	AddSlider("hpheight", 27, 12, 27, 1, function() DUnitFrames:UpdateAllUnitFrames() end)
 	AddCheckbox("alternatemanabar", true, function()
 		if DUnitFrames.UpdateAlternateManaBar then DUnitFrames:UpdateAlternateManaBar() end
 	end)
@@ -271,6 +397,10 @@ function DUnitFrames:InitSettings()
 
 	DUnitFrames:AddSlash("duf", function() DUnitFrames:ToggleSettings() end)
 	DUnitFrames:AddSlash("dunitframes", function() DUnitFrames:ToggleSettings() end)
+
+	if DUnitFrames.WhatsNew then
+		C_Timer.After(2, function() DUnitFrames.WhatsNew:ShowIfNew() end)
+	end
 end
 
 local loader = CreateFrame("Frame")
