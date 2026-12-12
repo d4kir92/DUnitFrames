@@ -214,11 +214,7 @@ function DUnitFrames:UpdatePartyTextures()
 	end
 end
 
-function DUnitFrames:UpdatePartyMemberFrames()
-	if isModern then
-		SyncModernPartyFrames()
-		return
-	end
+local function ApplyLegacyPartyBarsLayout()
 	for id = 1, 4 do
 		local entry = legacyFrames[id]
 		if entry then
@@ -237,6 +233,14 @@ function DUnitFrames:UpdatePartyMemberFrames()
 			end
 		end
 	end
+end
+
+function DUnitFrames:UpdatePartyMemberFrames()
+	if isModern then
+		SyncModernPartyFrames()
+		return
+	end
+	DUnitFrames:RunOutOfCombat("partyBars", ApplyLegacyPartyBarsLayout)
 end
 
 local function CreateBarOverlay(bar, fontSize)
@@ -260,12 +264,16 @@ local function CreateBarOverlay(bar, fontSize)
 end
 
 local function ApplyLegacyDebuffAnchor(debuff, prev, pf)
-	debuff:ClearAllPoints()
-	if prev == pf then
-		debuff:SetPoint("BOTTOMLEFT", prev, "BOTTOMRIGHT", -80, -6)
-	else
-		debuff:SetPoint("LEFT", prev, "RIGHT", 4, 0)
-	end
+	DUnitFrames:RunOutOfCombat(debuff, function()
+		DUnitFrames:WithLock(debuff, "debuffPoint", function()
+			debuff:ClearAllPoints()
+			if prev == pf then
+				debuff:SetPoint("BOTTOMLEFT", prev, "BOTTOMRIGHT", -80, -6)
+			else
+				debuff:SetPoint("LEFT", prev, "RIGHT", 4, 0)
+			end
+		end)
+	end)
 end
 
 local function HookLegacyPartyDebuffs(pf, id)
@@ -273,9 +281,7 @@ local function HookLegacyPartyDebuffs(pf, id)
 		local debuff = _G["PartyMemberFrame" .. id .. "Debuff" .. d]
 		local prev = d == 1 and pf or _G["PartyMemberFrame" .. id .. "Debuff" .. (d - 1)]
 		if debuff and prev then
-			DUnitFrames:SafeHook(debuff, "SetPoint", function(sel)
-				DUnitFrames:WithLock(sel, "debuffPoint", function() ApplyLegacyDebuffAnchor(sel, prev, pf) end)
-			end)
+			DUnitFrames:SafeHook(debuff, "SetPoint", function(sel) ApplyLegacyDebuffAnchor(sel, prev, pf) end)
 			ApplyLegacyDebuffAnchor(debuff, prev, pf)
 		end
 	end
@@ -313,9 +319,17 @@ local function SetupLegacyPartyFrames()
 					["isModern"] = false
 				})
 				DUnitFrames:SafeHook(healthBar, "SetHeight", function(sel)
+					if InCombatLockdown() then
+						DUnitFrames:UpdatePartyMemberFrames()
+						return
+					end
 					DUnitFrames:WithLock(sel, "layout", function() sel:SetHeight(13) end)
 				end)
 				DUnitFrames:SafeHook(healthBar, "SetPoint", function(sel)
+					if InCombatLockdown() then
+						DUnitFrames:UpdatePartyMemberFrames()
+						return
+					end
 					DUnitFrames:WithLock(sel, "layout", function() sel:SetPoint("TOPLEFT", 45, -16) end)
 				end)
 			end
@@ -327,6 +341,10 @@ local function SetupLegacyPartyFrames()
 					["isModern"] = false
 				})
 				DUnitFrames:SafeHook(manaBar, "SetPoint", function(sel)
+					if InCombatLockdown() then
+						DUnitFrames:UpdatePartyMemberFrames()
+						return
+					end
 					DUnitFrames:WithLock(sel, "layout", function()
 						sel:ClearAllPoints()
 						sel:SetPoint("TOP", healthBar, "BOTTOM", 0, -1)

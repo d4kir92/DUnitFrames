@@ -19,6 +19,27 @@ local statusBarRegistry = {}
 local statusTextRegistry = {}
 local nameRegistry = {}
 local targetControllers = {}
+local pendingCombatUpdates = {}
+
+local combatDeferFrame = CreateFrame("Frame")
+combatDeferFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+combatDeferFrame:SetScript("OnEvent", function()
+	local queue = pendingCombatUpdates
+	pendingCombatUpdates = {}
+	for _, fn in pairs(queue) do
+		fn()
+	end
+end)
+
+function DUnitFrames:RunOutOfCombat(key, fn)
+	if InCombatLockdown() then
+		pendingCombatUpdates[key] = fn
+		return false
+	end
+	pendingCombatUpdates[key] = nil
+	fn()
+	return true
+end
 
 function DUnitFrames:GetMediaPath()
 	return MEDIA_PATH
@@ -64,12 +85,14 @@ end
 
 function DUnitFrames:SetFrameHidden(frame, hidden)
 	if not frame then return end
-	if hidden then
-		if originalParentMap[frame] == nil then originalParentMap[frame] = frame:GetParent() end
-		if frame:GetParent() ~= hiddenFrame then frame:SetParent(hiddenFrame) end
-	elseif originalParentMap[frame] ~= nil then
-		if frame:GetParent() ~= originalParentMap[frame] then frame:SetParent(originalParentMap[frame]) end
-	end
+	DUnitFrames:RunOutOfCombat(frame, function()
+		if hidden then
+			if originalParentMap[frame] == nil then originalParentMap[frame] = frame:GetParent() end
+			if frame:GetParent() ~= hiddenFrame then frame:SetParent(hiddenFrame) end
+		elseif originalParentMap[frame] ~= nil then
+			if frame:GetParent() ~= originalParentMap[frame] then frame:SetParent(originalParentMap[frame]) end
+		end
+	end)
 end
 
 function DUnitFrames:IsModernPlayerFrame()
@@ -97,6 +120,74 @@ function DUnitFrames:HPHeight()
 	local height = DUnitFrames:GetConfig("hpheight", 27)
 	if height >= 28 then height = 38 end
 	return height
+end
+
+function DUnitFrames:GetModernBarLayout()
+	local hpH = DUnitFrames:HPHeight()
+	local fullBar = hpH >= 32
+	if DUnitFrames:IsForever() then
+		if fullBar then return 42, 1, 0, true end
+		local modernHpH = DUnitFrames:Clamp(hpH + 4, 16, 31)
+		return modernHpH, 40 - modernHpH, 2, false
+	end
+	if fullBar then return 31, 1, 0, true end
+	local modernHpH = DUnitFrames:Clamp(math.floor(10 + (hpH - 12) * (12 / 15) + 0.5), 10, 22)
+	return modernHpH, 30 - modernHpH, 1, false
+end
+
+function DUnitFrames:ApplyModernFrameTexture(region)
+	if not region then return end
+	local st = DUnitFrames:GetState(region)
+	local spec = st.modernFrameSpec
+	if not spec then return end
+	if spec.shouldApply and not spec.shouldApply() then return end
+	DUnitFrames:WithLock(region, "frameTex", function()
+		region:SetTexture(MEDIA_PATH .. spec.file)
+		region:SetTexCoord(0, spec.cropW / 512, 0, spec.cropH / 256)
+		region:SetSize(spec.uiW, spec.uiH)
+	end)
+end
+
+function DUnitFrames:RegisterModernFrameTexture(region, spec)
+	if not region or not spec then return end
+	local st = DUnitFrames:GetState(region)
+	st.modernFrameSpec = spec
+	DUnitFrames:ApplyModernFrameTexture(region)
+end
+
+function DUnitFrames:EnsureModernSpacer(parent, anchorFrame, borderRegions)
+	if not parent or not anchorFrame then return nil end
+	local st = DUnitFrames:GetState(parent)
+	local spacer = st.modernSpacer
+	if spacer == nil then
+		spacer = parent:CreateTexture(nil, "ARTWORK")
+		spacer:SetDrawLayer("ARTWORK", 7)
+		st.modernSpacer = spacer
+	end
+	if DUnitFrames:IsForever() then
+		spacer:SetTexture(MEDIA_PATH .. "UI-Forever-UnitFrame-Spacer")
+		spacer:SetTexCoord(0, 246 / 256, 0, 10 / 16)
+		spacer:SetSize(123, 5)
+		spacer:ClearAllPoints()
+		spacer:SetPoint("TOPLEFT", anchorFrame, "BOTTOMLEFT", -1.5, 1.5)
+	else
+		spacer:SetTexture(MEDIA_PATH .. "UI-Retail-UnitFrame-Spacer")
+		spacer:SetTexCoord(0, 250 / 256, 0, 6 / 16)
+		spacer:SetSize(125, 3)
+		spacer:ClearAllPoints()
+		spacer:SetPoint("TOPLEFT", anchorFrame, "BOTTOMLEFT", -0.5, 1)
+	end
+	if borderRegions then
+		for i = 1, #borderRegions do
+			local reg = borderRegions[i]
+			if reg then
+				DUnitFrames:SetBorderSpacer(reg, spacer)
+				local sr, sg, sb, sa = reg:GetVertexColor()
+				if DUnitFrames:CanAccessValues(sr, sg, sb, sa) then spacer:SetVertexColor(sr, sg, sb, sa or 1) end
+			end
+		end
+	end
+	return spacer
 end
 
 function DUnitFrames:GetDisplayMode()
@@ -307,7 +398,10 @@ function DUnitFrames:RegisterBorderTexture(region, getUnit, isModern)
 		end)
 	end)
 	if isModern and region.SetAtlas then
-		DUnitFrames:SafeHook(region, "SetAtlas", function() DUnitFrames:ApplyBorderEntry(entry) end)
+		DUnitFrames:SafeHook(region, "SetAtlas", function(sel)
+			DUnitFrames:ApplyModernFrameTexture(sel)
+			DUnitFrames:ApplyBorderEntry(entry)
+		end)
 	end
 	DUnitFrames:ApplyBorderEntry(entry)
 end
@@ -487,6 +581,15 @@ function DUnitFrames:RegisterStatusBar(bar, opts)
 				elseif DUnitFrames:CanAccessValues(oR, oG, oB) and oR and oG and oB then
 					sel:SetStatusBarColor(oR, oG, oB)
 				end
+			end)
+		end)
+	elseif entry.isModern then
+		DUnitFrames:SafeHook(bar, "SetStatusBarColor", function(sel)
+			if not DUnitFrames:GetCustomBarTexturePath() then return end
+			DUnitFrames:WithLock(sel, "statusBar", function()
+				local unit = ResolveUnit(entry)
+				local r, g, b = DUnitFrames:GetPowerColor(unit)
+				sel:SetStatusBarColor(r, g, b)
 			end)
 		end)
 	end
@@ -998,6 +1101,21 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 		})
 	end
 
+	if isModern and frame.TargetFrameContainer and frame.TargetFrameContainer.FrameTexture then
+		local isForever = DUnitFrames:IsForever()
+		DUnitFrames:RegisterModernFrameTexture(frame.TargetFrameContainer.FrameTexture, {
+			["file"] = isForever and "UI-Forever-TargetFrame" or "UI-Retail-TargetFrame",
+			["cropW"] = isForever and 388 or 384,
+			["cropH"] = isForever and 136 or 134,
+			["uiW"] = isForever and 194 or 192,
+			["uiH"] = isForever and 68 or 67,
+			["shouldApply"] = function()
+				local class = UnitExists(unit) and UnitClassification(unit) or "normal"
+				return not (DUnitFrames:CanAccessValue(class) and class == "minus")
+			end
+		})
+	end
+
 	for i = 1, #borderTextures do
 		DUnitFrames:RegisterBorderTexture(borderTextures[i], unit, isModern)
 	end
@@ -1099,6 +1217,8 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 
 	function ctrl:UpdateTexture()
 		if isModern then
+			local container = frame.TargetFrameContainer
+			if container and container.FrameTexture then DUnitFrames:ApplyModernFrameTexture(container.FrameTexture) end
 			ctrl:UpdateBars()
 			for i = 1, #borderTextures do
 				local st = DUnitFrames:GetState(borderTextures[i])
@@ -1154,46 +1274,66 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 		ctrl:RequestSpecInspect()
 	end
 
-	function ctrl:UpdateBars()
-		local hpH = DUnitFrames:HPHeight()
-		local manaH = math.max(1, 38 - hpH)
-		if isModern then
-			local container = frame.TargetFrameContainer
-			local main = frame.TargetFrameContent and frame.TargetFrameContent.TargetFrameContentMain
-			local contextual = frame.TargetFrameContent and frame.TargetFrameContent.TargetFrameContentContextual
-			local class = UnitExists(unit) and UnitClassification(unit) or "normal"
-			if DUnitFrames:CanAccessValue(class) and class == "minus" then return end
-			if main and main.ReputationColor then main.ReputationColor:SetAlpha(0) end
-			local baseLevel = container and container.GetFrameLevel and container:GetFrameLevel() or nil
-			if healthContainer and main then
-				healthContainer:ClearAllPoints()
-				healthContainer:SetPoint("TOPLEFT", main, "TOPLEFT", DUnitFrames:IsForever() and 22 or 23, -32)
-				healthContainer:SetSize(124, hpH)
-				if baseLevel and healthContainer.SetFrameLevel then healthContainer:SetFrameLevel(baseLevel + 1) end
-				if healthBar then
-					healthBar:ClearAllPoints()
-					healthBar:SetAllPoints(healthContainer)
-				end
-				if healthContainer.HealthBarMask then
-					healthContainer.HealthBarMask:ClearAllPoints()
-					healthContainer.HealthBarMask:SetPoint("TOPLEFT", healthContainer, "TOPLEFT", -1, 6)
-					healthContainer.HealthBarMask:SetSize(128, hpH + 12)
-				end
-			end
-			if manaBar and healthContainer then
-				manaBar:ClearAllPoints()
-				manaBar:SetPoint("TOPLEFT", healthContainer, "BOTTOMLEFT", 0, -1)
-				manaBar:SetSize(124, manaH)
-				if baseLevel and manaBar.SetFrameLevel then manaBar:SetFrameLevel(baseLevel + 1) end
-				if manaBar.ManaBarMask then
-					manaBar.ManaBarMask:ClearAllPoints()
-					manaBar.ManaBarMask:SetPoint("TOPLEFT", manaBar, "TOPLEFT", -1, 3)
-					manaBar.ManaBarMask:SetSize(128, manaH + 6)
-				end
-			end
-			if baseLevel and contextual and contextual.SetFrameLevel then contextual:SetFrameLevel(baseLevel + 3) end
+	local function UpdateModernSpacer(isMinus, fullBar)
+		local main = frame.TargetFrameContent and frame.TargetFrameContent.TargetFrameContentMain
+		local container = frame.TargetFrameContainer
+		if not main or not healthContainer then return end
+		local spacer = DUnitFrames:EnsureModernSpacer(main, healthContainer, container and container.FrameTexture and {container.FrameTexture} or nil)
+		if not spacer then return end
+		if isMinus or fullBar then
+			spacer:Hide()
+		else
+			spacer:Show()
+		end
+	end
+
+	local function ApplyModernBarsLayout()
+		local main = frame.TargetFrameContent and frame.TargetFrameContent.TargetFrameContentMain
+		local class = UnitExists(unit) and UnitClassification(unit) or "normal"
+		if DUnitFrames:CanAccessValue(class) and class == "minus" then
+			UpdateModernSpacer(true, false)
 			return
 		end
+		local modernHpH, modernManaH, gap, fullBar = DUnitFrames:GetModernBarLayout()
+		local isForever = DUnitFrames:IsForever()
+		local x = 24
+		local w = isForever and 120 or 124
+		local topY = isForever and -26.5 or -40
+		local hpBottomY = topY - modernHpH
+		if healthContainer and main then
+			healthContainer:ClearAllPoints()
+			healthContainer:SetPoint("BOTTOMRIGHT", main, "TOPLEFT", x + w, hpBottomY)
+			healthContainer:SetSize(w, modernHpH)
+			if healthBar then
+				healthBar:ClearAllPoints()
+				healthBar:SetPoint("TOPLEFT", healthContainer, "TOPLEFT", 0, 0)
+				healthBar:SetSize(w, modernHpH)
+			end
+			if healthContainer.HealthBarMask then
+				healthContainer.HealthBarMask:SetTexture("Interface\\Buttons\\WHITE8X8", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+				healthContainer.HealthBarMask:ClearAllPoints()
+				healthContainer.HealthBarMask:SetPoint("TOPLEFT", healthContainer, "TOPLEFT", 0, 0)
+				healthContainer.HealthBarMask:SetSize(w, modernHpH)
+			end
+		end
+		if manaBar and main then
+			manaBar:ClearAllPoints()
+			manaBar:SetPoint("TOPLEFT", main, "TOPLEFT", x, hpBottomY - gap)
+			manaBar:SetSize(w, modernManaH)
+			if manaBar.ManaBarMask then
+				manaBar.ManaBarMask:SetTexture("Interface\\Buttons\\WHITE8X8", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+				manaBar.ManaBarMask:ClearAllPoints()
+				manaBar.ManaBarMask:SetPoint("TOPLEFT", manaBar, "TOPLEFT", 0, 0)
+				manaBar.ManaBarMask:SetSize(w, modernManaH)
+			end
+		end
+		UpdateModernSpacer(false, fullBar)
+		ctrl:UpdateLayout()
+	end
+
+	local function ApplyLegacyBarsLayout()
+		local hpH = DUnitFrames:HPHeight()
+		local manaH = math.max(1, 38 - hpH)
 		local isClassic = DUnitFrames:IsClassicOffset()
 		if healthBar then
 			DUnitFrames:WithLock(healthBar, "layout", function()
@@ -1217,6 +1357,21 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 				end
 			end)
 		end
+		ctrl:UpdateLayout()
+	end
+
+	function ctrl:UpdateBars()
+		if isModern then
+			local main = frame.TargetFrameContent and frame.TargetFrameContent.TargetFrameContentMain
+			if main and main.ReputationColor then main.ReputationColor:SetAlpha(0) end
+			local class = UnitExists(unit) and UnitClassification(unit) or "normal"
+			local isMinus = DUnitFrames:CanAccessValue(class) and class == "minus"
+			local _, _, _, fullBar = DUnitFrames:GetModernBarLayout()
+			UpdateModernSpacer(isMinus, fullBar)
+			DUnitFrames:RunOutOfCombat("targetBars:" .. unit, ApplyModernBarsLayout)
+			return
+		end
+		DUnitFrames:RunOutOfCombat("targetBars:" .. unit, ApplyLegacyBarsLayout)
 	end
 
 	if isModern then
@@ -1240,12 +1395,24 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 	else
 		if healthBar then
 			DUnitFrames:SafeHook(healthBar, "SetHeight", function(sel)
+				if InCombatLockdown() then
+					ctrl:UpdateBars()
+					return
+				end
 				DUnitFrames:WithLock(sel, "layout", function() sel:SetHeight(DUnitFrames:HPHeight()) end)
 			end)
 			DUnitFrames:SafeHook(healthBar, "SetSize", function(sel)
+				if InCombatLockdown() then
+					ctrl:UpdateBars()
+					return
+				end
 				DUnitFrames:WithLock(sel, "layout", function() sel:SetHeight(DUnitFrames:HPHeight()) end)
 			end)
 			DUnitFrames:SafeHook(healthBar, "SetPoint", function(sel)
+				if InCombatLockdown() then
+					ctrl:UpdateBars()
+					return
+				end
 				DUnitFrames:WithLock(sel, "layout", function()
 					if DUnitFrames:IsClassicOffset() then
 						sel:SetPoint("TOPLEFT", 24, -27)
@@ -1257,12 +1424,24 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 		end
 		if manaBar then
 			DUnitFrames:SafeHook(manaBar, "SetHeight", function(sel)
+				if InCombatLockdown() then
+					ctrl:UpdateBars()
+					return
+				end
 				DUnitFrames:WithLock(sel, "layout", function() sel:SetHeight(math.max(1, 38 - DUnitFrames:HPHeight())) end)
 			end)
 			DUnitFrames:SafeHook(manaBar, "SetSize", function(sel)
+				if InCombatLockdown() then
+					ctrl:UpdateBars()
+					return
+				end
 				DUnitFrames:WithLock(sel, "layout", function() sel:SetHeight(math.max(1, 38 - DUnitFrames:HPHeight())) end)
 			end)
 			DUnitFrames:SafeHook(manaBar, "SetPoint", function(sel)
+				if InCombatLockdown() then
+					ctrl:UpdateBars()
+					return
+				end
 				DUnitFrames:WithLock(sel, "layout", function()
 					local hpH = DUnitFrames:HPHeight()
 					if DUnitFrames:IsClassicOffset() then

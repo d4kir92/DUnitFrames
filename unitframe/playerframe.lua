@@ -275,47 +275,107 @@ function DUnitFrames:UpdatePlayerFrameLayout()
 	end
 end
 
-local function ApplyModernPlayerBars()
-	if IsPlayerInVehicle() then return end
-	local container = PlayerFrame and PlayerFrame.PlayerFrameContainer
+local function UpdateModernPlayerSpacer(fullBar)
 	local main = PlayerFrame and PlayerFrame.PlayerFrameContent and PlayerFrame.PlayerFrameContent.PlayerFrameContentMain
-	local contextual = PlayerFrame and PlayerFrame.PlayerFrameContent and PlayerFrame.PlayerFrameContent.PlayerFrameContentContextual
-	local hpH = DUnitFrames:HPHeight()
-	local manaH = math.max(1, 38 - hpH)
-	local x = DUnitFrames:IsForever() and 87 or 85
-	local w = 122
-	local baseLevel = container and container.GetFrameLevel and container:GetFrameLevel() or nil
+	local container = PlayerFrame and PlayerFrame.PlayerFrameContainer
+	if not main or not healthContainer then return end
+	local regs = {}
+	if container and container.FrameTexture then tinsert(regs, container.FrameTexture) end
+	if container and container.AlternatePowerFrameTexture then tinsert(regs, container.AlternatePowerFrameTexture) end
+	local spacer = DUnitFrames:EnsureModernSpacer(main, healthContainer, regs)
+	if not spacer then return end
+	if IsPlayerInVehicle() or fullBar then
+		spacer:Hide()
+	else
+		spacer:Show()
+	end
+end
+
+local function ApplyModernPlayerBarsLayout()
+	if IsPlayerInVehicle() then
+		UpdateModernPlayerSpacer(true)
+		return
+	end
+	local main = PlayerFrame and PlayerFrame.PlayerFrameContent and PlayerFrame.PlayerFrameContent.PlayerFrameContentMain
+	local container = PlayerFrame and PlayerFrame.PlayerFrameContainer
+	local modernHpH, modernManaH, gap, fullBar = DUnitFrames:GetModernBarLayout()
+	local isForever = DUnitFrames:IsForever()
+	local altShown = container and container.AlternatePowerFrameTexture and container.AlternatePowerFrameTexture:IsShown()
+	local x = isForever and 89 or 85
+	local w = isForever and 120 or 124
+	local topY = isForever and (altShown and -29 or -28.5) or -40.5
+	local hpBottomY = topY - modernHpH
 	if healthContainer and main then
 		healthContainer:ClearAllPoints()
-		healthContainer:SetPoint("TOPLEFT", main, "TOPLEFT", x, -32)
-		healthContainer:SetSize(w, hpH)
-		if baseLevel and healthContainer.SetFrameLevel then healthContainer:SetFrameLevel(baseLevel + 1) end
+		healthContainer:SetPoint("TOPLEFT", main, "TOPLEFT", x, topY)
+		healthContainer:SetSize(w, modernHpH)
 		if healthBar then
 			healthBar:ClearAllPoints()
-			healthBar:SetAllPoints(healthContainer)
+			healthBar:SetPoint("TOPLEFT", healthContainer, "TOPLEFT", 0, 0)
+			healthBar:SetSize(w, modernHpH)
 		end
 		if healthContainer.HealthBarMask then
+			healthContainer.HealthBarMask:SetTexture("Interface\\Buttons\\WHITE8X8", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
 			healthContainer.HealthBarMask:ClearAllPoints()
-			healthContainer.HealthBarMask:SetPoint("TOPLEFT", healthContainer, "TOPLEFT", -2, 6)
-			healthContainer.HealthBarMask:SetSize(w + 4, hpH + 12)
+			healthContainer.HealthBarMask:SetPoint("TOPLEFT", healthContainer, "TOPLEFT", 0, 0)
+			healthContainer.HealthBarMask:SetSize(w, modernHpH)
 		end
 	end
-	if manaBar and healthContainer then
+	if manaBar and main then
 		manaBar:ClearAllPoints()
-		manaBar:SetPoint("TOPLEFT", healthContainer, "BOTTOMLEFT", 0, -1)
-		manaBar:SetSize(w, manaH)
-		if baseLevel and manaBar.SetFrameLevel then manaBar:SetFrameLevel(baseLevel + 1) end
+		manaBar:SetPoint("TOPLEFT", main, "TOPLEFT", x, hpBottomY - gap)
+		manaBar:SetSize(w, modernManaH)
 		if manaBar.ManaBarMask then
+			manaBar.ManaBarMask:SetTexture("Interface\\Buttons\\WHITE8X8", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
 			manaBar.ManaBarMask:ClearAllPoints()
-			manaBar.ManaBarMask:SetPoint("TOPLEFT", manaBar, "TOPLEFT", -2, 2)
-			manaBar.ManaBarMask:SetSize(w + 4, manaH + 4)
+			manaBar.ManaBarMask:SetPoint("TOPLEFT", manaBar, "TOPLEFT", 0, 0)
+			manaBar.ManaBarMask:SetSize(w, modernManaH)
 		end
 	end
-	if baseLevel and contextual and contextual.SetFrameLevel then contextual:SetFrameLevel(baseLevel + 3) end
+	UpdateModernPlayerSpacer(fullBar)
+	DUnitFrames:UpdatePlayerFrameLayout()
+end
+
+local function ApplyModernPlayerBars()
+	local _, _, _, fullBar = DUnitFrames:GetModernBarLayout()
+	UpdateModernPlayerSpacer(fullBar)
+	DUnitFrames:RunOutOfCombat("playerBars", ApplyModernPlayerBarsLayout)
+end
+
+local function ApplyLegacyPlayerBarsLayout()
+	local hpH = DUnitFrames:HPHeight()
+	local inVehicle = IsPlayerInVehicle()
+	local isClassic = DUnitFrames:IsClassicOffset()
+	if healthBar then
+		DUnitFrames:WithLock(healthBar, "layout", function()
+			healthBar:SetHeight(inVehicle and 12 or hpH)
+			healthBar:ClearAllPoints()
+			if isClassic then
+				healthBar:SetPoint("TOPLEFT", 91, -27)
+			else
+				healthBar:SetPoint("TOPLEFT", 107, -24)
+			end
+		end)
+	end
+	if manaBar then
+		DUnitFrames:WithLock(manaBar, "layout", function()
+			manaBar:SetHeight(math.max(1, 38 - hpH))
+			manaBar:ClearAllPoints()
+			if isClassic then
+				manaBar:SetPoint("TOPLEFT", 90, -27 - hpH - 1)
+			else
+				manaBar:SetPoint("TOPLEFT", 107, -24 - hpH - 1)
+			end
+		end)
+	end
+	DUnitFrames:UpdatePlayerFrameLayout()
 end
 
 function DUnitFrames:UpdatePlayerFrame()
 	if isModern then
+		local container = PlayerFrame and PlayerFrame.PlayerFrameContainer
+		if container and container.FrameTexture then DUnitFrames:ApplyModernFrameTexture(container.FrameTexture) end
+		if container and container.AlternatePowerFrameTexture then DUnitFrames:ApplyModernFrameTexture(container.AlternatePowerFrameTexture) end
 		ApplyModernPlayerBars()
 		for i = 1, #borderTextures do
 			local st = DUnitFrames:GetState(borderTextures[i])
@@ -343,17 +403,7 @@ function DUnitFrames:UpdatePlayerFrame()
 	local inVehicle = IsPlayerInVehicle()
 	local isClassic = DUnitFrames:IsClassicOffset()
 
-	if healthBar then
-		DUnitFrames:WithLock(healthBar, "layout", function()
-			healthBar:SetHeight(inVehicle and 12 or hpH)
-			healthBar:ClearAllPoints()
-			if isClassic then
-				healthBar:SetPoint("TOPLEFT", 91, -27)
-			else
-				healthBar:SetPoint("TOPLEFT", 107, -24)
-			end
-		end)
-	end
+	DUnitFrames:RunOutOfCombat("playerBars", ApplyLegacyPlayerBarsLayout)
 
 	if PlayerFrameTexture then
 		local spacer = DUnitFrames:GetBorderSpacer(PlayerFrameTexture)
@@ -385,23 +435,15 @@ function DUnitFrames:UpdatePlayerFrame()
 		if st.borderEntry then DUnitFrames:ApplyBorderEntry(st.borderEntry) end
 	end
 
-	if manaBar then
-		DUnitFrames:WithLock(manaBar, "layout", function()
-			manaBar:SetHeight(math.max(1, 38 - hpH))
-			manaBar:ClearAllPoints()
-			if isClassic then
-				manaBar:SetPoint("TOPLEFT", 90, -27 - hpH - 1)
-			else
-				manaBar:SetPoint("TOPLEFT", 107, -24 - hpH - 1)
-			end
-		end)
-	end
-
 	DUnitFrames:UpdatePlayerFrameLayout()
 	DUnitFrames:UpdateAlternateManaBar()
 end
 
 local function ApplyLegacyHealthHeight(sel)
+	if InCombatLockdown() then
+		DUnitFrames:RunOutOfCombat("playerBars", ApplyLegacyPlayerBarsLayout)
+		return
+	end
 	local inVeh = IsPlayerInVehicle()
 	local hpH = DUnitFrames:HPHeight()
 	sel:SetHeight(inVeh and 12 or hpH)
@@ -422,9 +464,17 @@ local function SetupLegacyPlayerHooks()
 	end
 	if manaBar then
 		DUnitFrames:SafeHook(manaBar, "SetHeight", function(sel)
+			if InCombatLockdown() then
+				DUnitFrames:RunOutOfCombat("playerBars", ApplyLegacyPlayerBarsLayout)
+				return
+			end
 			DUnitFrames:WithLock(sel, "layout", function() sel:SetHeight(math.max(1, 38 - DUnitFrames:HPHeight())) end)
 		end)
 		DUnitFrames:SafeHook(manaBar, "SetSize", function(sel)
+			if InCombatLockdown() then
+				DUnitFrames:RunOutOfCombat("playerBars", ApplyLegacyPlayerBarsLayout)
+				return
+			end
 			DUnitFrames:WithLock(sel, "layout", function() sel:SetHeight(math.max(1, 38 - DUnitFrames:HPHeight())) end)
 		end)
 	end
@@ -458,12 +508,31 @@ function DUnitFrames:PlayerFrameSetup()
 	if isModern then
 		local container = PlayerFrame.PlayerFrameContainer
 		local main = PlayerFrame.PlayerFrameContent.PlayerFrameContentMain
+		local isForever = DUnitFrames:IsForever()
 		healthContainer = main.HealthBarsContainer
 		healthBar = healthContainer and healthContainer.HealthBar
 		manaBar = main.ManaBarArea and main.ManaBarArea.ManaBar
 		portrait = container and container.PlayerPortrait
-		if container and container.FrameTexture then tinsert(borderTextures, container.FrameTexture) end
-		if container and container.AlternatePowerFrameTexture then tinsert(borderTextures, container.AlternatePowerFrameTexture) end
+		if container and container.FrameTexture then
+			DUnitFrames:RegisterModernFrameTexture(container.FrameTexture, {
+				["file"] = isForever and "UI-Forever-PlayerFrame" or "UI-Retail-PlayerFrame",
+				["cropW"] = 396,
+				["cropH"] = 142,
+				["uiW"] = 198,
+				["uiH"] = 71
+			})
+			tinsert(borderTextures, container.FrameTexture)
+		end
+		if container and container.AlternatePowerFrameTexture then
+			DUnitFrames:RegisterModernFrameTexture(container.AlternatePowerFrameTexture, {
+				["file"] = isForever and "UI-Forever-PlayerFrame-ClassResource" or "UI-Retail-PlayerFrame-ClassResource",
+				["cropW"] = 396,
+				["cropH"] = 148,
+				["uiW"] = 198,
+				["uiH"] = 74
+			})
+			tinsert(borderTextures, container.AlternatePowerFrameTexture)
+		end
 		if container and container.VehicleFrameTexture then tinsert(borderTextures, container.VehicleFrameTexture) end
 		if main and main.LevelBackgroundCircle then tinsert(borderTextures, main.LevelBackgroundCircle) end
 		if healthContainer then
@@ -576,6 +645,12 @@ function DUnitFrames:PlayerFrameSetup()
 		if PlayerFrame_UpdatePlayerNameTextAnchor then
 			hooksecurefunc("PlayerFrame_UpdatePlayerNameTextAnchor", function() DUnitFrames:UpdatePlayerFrameLayout() end)
 		end
+		if PlayerFrame_ToPlayerArt then
+			hooksecurefunc("PlayerFrame_ToPlayerArt", function() DUnitFrames:UpdatePlayerFrame() end)
+		end
+		if PlayerFrame_ToVehicleArt then
+			hooksecurefunc("PlayerFrame_ToVehicleArt", function() UpdateModernPlayerSpacer(true) end)
+		end
 	else
 		SetupLegacyPlayerHooks()
 	end
@@ -585,12 +660,13 @@ function DUnitFrames:PlayerFrameSetup()
 	if ComboPointPlayerFrame and altManaBar then
 		DUnitFrames:SafeHook(ComboPointPlayerFrame, "SetPoint", function(sel)
 			local _, class = UnitClass("player")
-			if class == "DRUID" then
+			if class ~= "DRUID" then return end
+			DUnitFrames:RunOutOfCombat("comboPointPos", function()
 				DUnitFrames:WithLock(sel, "comboPoint", function()
 					sel:SetScale(0.82)
 					sel:SetPoint("TOP", altManaBar, "BOTTOM", 0, 0)
 				end)
-			end
+			end)
 		end)
 	end
 
