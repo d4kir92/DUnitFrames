@@ -108,11 +108,36 @@ function D4:CanAccessValues(...)
     return true
 end
 
+local function GetPlayerRealmName()
+    local realm = GetNormalizedRealmName and GetNormalizedRealmName()
+    if D4:CanAccessValue(realm) and realm and realm ~= "" then return realm end
+    realm = GetRealmName and GetRealmName()
+    if D4:CanAccessValue(realm) and realm and realm ~= "" then return realm end
+    if not UnitFullName then return nil end
+    local _, fullRealm = UnitFullName("player")
+    if D4:CanAccessValue(fullRealm) and fullRealm and fullRealm ~= "" then return fullRealm end
+
+    return nil
+end
+
 D4.playerCharKeyCache = {}
 function D4:GetPlayerCharacterKey()
     local cache = self.playerCharKeyCache
-    if cache.key then return cache.key, cache.name, cache.realm end
+    if cache.key and not cache.realmless then return cache.key, cache.name, cache.realm end
     local now = GetTime()
+    if cache.key then
+        if now - cache.checkedAt < 5 then return cache.key, cache.name, cache.realm end
+        cache.checkedAt = now
+        local realm = GetPlayerRealmName()
+        if realm then
+            cache.key = cache.name .. "-" .. realm
+            cache.realm = realm
+            cache.realmless = nil
+        end
+
+        return cache.key, cache.name, cache.realm
+    end
+
     if cache.failedAt and now - cache.failedAt < (isForever and 5 or 0.5) then return end
 
     local getName = UnitNameUnmodified or UnitName
@@ -129,19 +154,28 @@ function D4:GetPlayerCharacterKey()
         name = name .. " " .. surname
     end
 
-    local realm = GetNormalizedRealmName and GetNormalizedRealmName()
-    if not self:CanAccessValue(realm) or not realm or realm == "" then
-        realm = GetRealmName and GetRealmName()
-    end
-    if not self:CanAccessValue(realm) or not realm or realm == "" then
-        cache.failedAt = now
-        return
+    local realm = GetPlayerRealmName()
+    if not realm then
+        if not isForever then
+            cache.failedAt = now
+            return
+        end
+
+        cache.key = name
+        cache.name = name
+        cache.realm = nil
+        cache.realmless = true
+        cache.checkedAt = now
+        cache.failedAt = nil
+
+        return name, name, nil
     end
 
     local key = name .. "-" .. realm
     cache.key = key
     cache.name = name
     cache.realm = realm
+    cache.realmless = nil
     cache.failedAt = nil
 
     return key, name, realm
@@ -1660,6 +1694,21 @@ end
 
 local MBTNS = nil
 function D4:GetMicroMenuButtons()
+    local function GetDynamicMicroButtons()
+        if not (MicroMenu and MicroMenu.GenerateButtonInfos) then return nil end
+        local infos = MicroMenu:GenerateButtonInfos()
+        if not infos or #infos == 0 then return nil end
+        local dynamic = {}
+        for _, info in ipairs(infos) do
+            local disabled = (info.gameRule and C_GameRules and C_GameRules.IsGameRuleActive(info.gameRule)) or (info.callback and info.callback())
+            local btnName = info.button and info.button.GetName and info.button:GetName()
+            if btnName and not disabled then tinsert(dynamic, btnName) end
+        end
+
+        if #dynamic > 0 then return dynamic end
+        return nil
+    end
+
     if MBTNS == nil then
         MBTNS = {}
         if MICRO_BUTTONS == nil then
@@ -1670,14 +1719,8 @@ function D4:GetMicroMenuButtons()
             end
         end
 
-        if D4:IsForever() and MicroMenu and MicroMenu.GenerateButtonInfos then
-            MBTNS = {}
-            for _, info in ipairs(MicroMenu:GenerateButtonInfos() or {}) do
-                local disabled = (info.gameRule and C_GameRules and C_GameRules.IsGameRuleActive(info.gameRule)) or (info.callback and info.callback())
-                if info.button and not disabled then tinsert(MBTNS, info.button:GetName()) end
-            end
-        elseif D4:GetWoWBuild() == "RETAIL" then
-            MBTNS = {"CharacterMicroButton", "ProfessionMicroButton", "PlayerSpellsMicroButton", "SpellbookMicroButton", "TalentMicroButton", "AchievementMicroButton", "QuestLogMicroButton", "HousingMicroButton", "GuildMicroButton", "LFDMicroButton", "CollectionsMicroButton", "EJMicroButton", "StoreMicroButton", "HelpMicroButton", "MainMenuMicroButton"}
+        if D4:GetWoWBuild() == "RETAIL" then
+            MBTNS = GetDynamicMicroButtons() or {"CharacterMicroButton", "ProfessionMicroButton", "PlayerSpellsMicroButton", "AchievementMicroButton", "QuestLogMicroButton", "HousingMicroButton", "GuildMicroButton", "LFDMicroButton", "CollectionsMicroButton", "EJMicroButton", "StoreMicroButton", "HelpMicroButton", "MainMenuMicroButton"}
         elseif D4:GetWoWBuild() == "CATA" then
             MBTNS = {"CharacterMicroButton", "SpellbookMicroButton", "TalentMicroButton", "AchievementMicroButton", "QuestLogMicroButton", "GuildMicroButton", "LFDMicroButton", "CollectionsMicroButton", "PVPMicroButton", "LFGMicroButton", "EJMicroButton", "StoreMicroButton", "MainMenuMicroButton", "HelpMicroButton"}
         elseif D4:GetWoWBuild() == "MISTS" then
