@@ -1,254 +1,410 @@
 local _, DUnitFrames = ...
-function DUnitFrames:PartyMemberFramesSetup()
-	for id = 1, 4 do
-		local PartyMemberFrame = _G["PartyMemberFrame" .. id]
-		if PartyMemberFrame then
-			local func = _G["DUFUpdateParty" .. id .. "Texture"]
-			func = function()
-				local texture = "Interface\\Addons\\DUnitFrames\\media\\UI-PartyFrame"
-				local PartyMemberTexture = _G["PartyMemberFrame" .. id .. "Texture"]
-				PartyMemberTexture:SetTexture(texture)
-				PartyMemberTexture:SetVertexColor(0, 0, 0)
-			end
 
-			func()
-			hooksecurefunc(_G["PartyMemberFrame" .. id .. "HealthBar"], "SetStatusBarTexture", function(sel, texture)
-				if sel.settexture then return end
-				sel.settexture = true
-				if DUFTAB["bartexture"] and DUFTAB["bartexture"] > 0 then
-					sel:SetStatusBarTexture("Interface\\Addons\\DUnitFrames\\media\\bars\\bar_" .. DUFTAB["bartexture"])
-				else
-					sel:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
-				end
+local isModern = false
+local legacyOverlays = {}
+local legacyFrames = {}
 
-				sel.settexture = false
-			end)
+local function GetMemberUnit(memberFrame)
+	if memberFrame.GetUnit then return memberFrame:GetUnit() end
+	return memberFrame.unit or (memberFrame.layoutIndex and ("party" .. memberFrame.layoutIndex)) or "party1"
+end
 
-			_G["PartyMemberFrame" .. id .. "HealthBar"]:SetStatusBarTexture("")
-			hooksecurefunc(_G["PartyMemberFrame" .. id .. "ManaBar"], "SetStatusBarTexture", function(sel, texture)
-				if sel.settexture then return end
-				sel.settexture = true
-				if DUFTAB["bartexture"] and DUFTAB["bartexture"] > 0 then
-					sel:SetStatusBarTexture("Interface\\Addons\\DUnitFrames\\media\\bars\\bar_" .. DUFTAB["bartexture"])
-				else
-					sel:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
-				end
+local function GetMemberPetUnit(memberFrame)
+	if memberFrame.PetFrame and memberFrame.PetFrame.unit then return memberFrame.PetFrame.unit end
+	if memberFrame.layoutIndex then return "partypet" .. memberFrame.layoutIndex end
+	return "partypet1"
+end
 
-				sel.settexture = false
-			end)
+local function RefreshModernMemberFrame(memberFrame)
+	if not memberFrame then return end
+	if memberFrame.Texture then
+		local st = DUnitFrames:GetState(memberFrame.Texture)
+		if st.borderEntry then DUnitFrames:ApplyBorderEntry(st.borderEntry) end
+	end
+	if memberFrame.VehicleTexture then
+		local st = DUnitFrames:GetState(memberFrame.VehicleTexture)
+		if st.borderEntry then DUnitFrames:ApplyBorderEntry(st.borderEntry) end
+	end
+	if memberFrame.PetFrame and memberFrame.PetFrame.Texture then
+		local st = DUnitFrames:GetState(memberFrame.PetFrame.Texture)
+		if st.borderEntry then DUnitFrames:ApplyBorderEntry(st.borderEntry) end
+	end
+	local healthBar = memberFrame.HealthBarContainer and memberFrame.HealthBarContainer.HealthBar
+	if healthBar then
+		local st = DUnitFrames:GetState(healthBar)
+		if st.barEntry then DUnitFrames:ApplyStatusBarEntry(st.barEntry) end
+	end
+	if memberFrame.ManaBar then
+		local st = DUnitFrames:GetState(memberFrame.ManaBar)
+		if st.barEntry then DUnitFrames:ApplyStatusBarEntry(st.barEntry) end
+	end
+	if memberFrame.Name then
+		local st = DUnitFrames:GetState(memberFrame.Name)
+		if st.nameEntry then DUnitFrames:PositionNameEntry(st.nameEntry) end
+	end
+end
 
-			_G["PartyMemberFrame" .. id .. "ManaBar"]:SetStatusBarTexture("")
-			hooksecurefunc(_G["PartyMemberFrame" .. id .. "HealthBar"], "SetStatusBarColor", function(sel, oR, oG, oB)
-				if sel.dufsetvertexcolor then return end
-				sel.dufsetvertexcolor = true
-				local r, g, b = DUnitFrames:GetBarColor("PARTY" .. id, sel)
-				if r and g and b then
-					sel:SetStatusBarColor(r, g, b)
-				else
-					sel:SetStatusBarColor(oR, oG, oB)
-				end
+local function SetupModernMemberFrame(memberFrame)
+	if not memberFrame then return end
+	local st = DUnitFrames:GetState(memberFrame)
+	if st.dufPartySetup then
+		RefreshModernMemberFrame(memberFrame)
+		return
+	end
+	st.dufPartySetup = true
 
-				sel.dufsetvertexcolor = false
-			end)
+	local healthContainer = memberFrame.HealthBarContainer
+	local healthBar = healthContainer and healthContainer.HealthBar
+	local manaBar = memberFrame.ManaBar
+	local portrait = memberFrame.Portrait
+	local nameFS = memberFrame.Name
 
-			_G["PartyMemberFrame" .. id .. "HealthBar"].dr, _G["PartyMemberFrame" .. id .. "HealthBar"].dg, _G["PartyMemberFrame" .. id .. "HealthBar"].db = _G["PartyMemberFrame" .. id .. "HealthBar"]:GetStatusBarColor()
-			_G["PartyMemberFrame" .. id .. "HealthBar"]:SetStatusBarColor(1, 1, 1)
-			hooksecurefunc(_G["PartyMemberFrame" .. id .. "HealthBar"], "SetHeight", function(sel)
-				if sel.dufsetheight then return end
-				sel.dufsetheight = true
-				sel:SetHeight(13)
-				sel.dufsetheight = false
-			end)
-
-			_G["PartyMemberFrame" .. id .. "HealthBar"]:SetHeight(13)
-			hooksecurefunc(_G["PartyMemberFrame" .. id .. "HealthBar"], "SetPoint", function(sel)
-				if sel.dufsetpoint then return end
-				sel.dufsetpoint = true
-				sel:SetPoint("TOPLEFT", 45, -16)
-				sel.dufsetpoint = false
-			end)
-
-			_G["PartyMemberFrame" .. id .. "HealthBar"]:SetPoint("TOPLEFT", 6, -24)
-			hooksecurefunc(_G["PartyMemberFrame" .. id .. "ManaBar"], "SetPoint", function(sel)
-				if sel.dufsetpoint then return end
-				sel.dufsetpoint = true
-				sel:ClearAllPoints()
-				sel:SetPoint("TOP", _G["PartyMemberFrame" .. id .. "HealthBar"], "BOTTOM", 0, -1)
-				sel.dufsetpoint = false
-			end)
-
-			_G["PartyMemberFrame" .. id .. "ManaBar"]:SetPoint("TOPLEFT", 6, -24)
-			_G["PartyMemberFrame" .. id .. "Background"]:SetParent(DUFHIDDEN)
-			function PartyMemberFrame.Think()
-				if UnitExists("PARTY" .. id) then
-					_G["PartyMemberFrame" .. id .. "Name"]:ClearAllPoints()
-					local y = 3
-					if DUnitFrames:GetConfig("namemode", "Over Portrait") == "Over Health" then _G["PartyMemberFrame" .. id .. "Name"]:SetPoint("BOTTOM", _G["PartyMemberFrame" .. id .. "HealthBar"], "TOP", 0, y) end
-					if DUnitFrames:GetConfig("namemode", "Over Portrait") == "Over Portrait" then _G["PartyMemberFrame" .. id .. "Name"]:SetPoint("BOTTOM", _G["PartyMemberFrame" .. id .. "Portrait"], "TOP", 0, 3) end
-					if PartyMemberFrame.hptc == nil then
-						PartyMemberFrame.hptc = _G["PartyMemberFrame" .. id .. "HealthBar"]:CreateFontString(nil, "OVERLAY")
-						PartyMemberFrame.hptc:SetFont(STANDARD_TEXT_FONT, 10)
-						PartyMemberFrame.hptc:SetPoint("CENTER", _G["PartyMemberFrame" .. id .. "HealthBar"], "CENTER", 0, 0)
-						PartyMemberFrame.hptl = _G["PartyMemberFrame" .. id .. "HealthBar"]:CreateFontString(nil, "OVERLAY")
-						PartyMemberFrame.hptl:SetFont(STANDARD_TEXT_FONT, 10)
-						PartyMemberFrame.hptl:SetPoint("LEFT", _G["PartyMemberFrame" .. id .. "HealthBar"], "LEFT", 0, 0)
-						PartyMemberFrame.hptr = _G["PartyMemberFrame" .. id .. "HealthBar"]:CreateFontString(nil, "OVERLAY")
-						PartyMemberFrame.hptr:SetFont(STANDARD_TEXT_FONT, 10)
-						PartyMemberFrame.hptr:SetPoint("RIGHT", _G["PartyMemberFrame" .. id .. "HealthBar"], "RIGHT", 0, 0)
-					end
-
-					local cur = 1
-					local max = 1
-					if UnitHealthMax("PARTY" .. id) > 0 then
-						cur = UnitHealth("PARTY" .. id)
-						max = UnitHealthMax("PARTY" .. id)
-					end
-
-					if GetCVar("statusTextDisplay") == "PERCENT" then
-						PartyMemberFrame.hptc:SetText(string.format("%.0f", cur / max * 100) .. "%")
-						PartyMemberFrame.hptl:SetText("")
-						PartyMemberFrame.hptr:SetText("")
-					elseif GetCVar("statusTextDisplay") == "NUMERIC" then
-						PartyMemberFrame.hptc:SetText(string.format("%s/%s", DUnitFrames:NN(cur), DUnitFrames:NN(max)))
-						PartyMemberFrame.hptl:SetText("")
-						PartyMemberFrame.hptr:SetText("")
-					elseif GetCVar("statusTextDisplay") == "BOTH" then
-						PartyMemberFrame.hptc:SetText("")
-						PartyMemberFrame.hptl:SetText(string.format("%.0f", cur / max * 100) .. "%")
-						PartyMemberFrame.hptr:SetText(string.format("%s", DUnitFrames:NN(cur)))
-					else
-						PartyMemberFrame.hptc:SetText("")
-						PartyMemberFrame.hptl:SetText("")
-						PartyMemberFrame.hptr:SetText("")
-					end
-
-					if PartyMemberFrame.potc == nil then
-						PartyMemberFrame.potc = _G["PartyMemberFrame" .. id .. "ManaBar"]:CreateFontString(nil, "OVERLAY")
-						PartyMemberFrame.potc:SetFont(STANDARD_TEXT_FONT, 9)
-						PartyMemberFrame.potc:SetPoint("CENTER", _G["PartyMemberFrame" .. id .. "ManaBar"], "CENTER", 0, 0)
-						PartyMemberFrame.potl = _G["PartyMemberFrame" .. id .. "ManaBar"]:CreateFontString(nil, "OVERLAY")
-						PartyMemberFrame.potl:SetFont(STANDARD_TEXT_FONT, 9)
-						PartyMemberFrame.potl:SetPoint("LEFT", _G["PartyMemberFrame" .. id .. "ManaBar"], "LEFT", 0, 0)
-						PartyMemberFrame.potr = _G["PartyMemberFrame" .. id .. "ManaBar"]:CreateFontString(nil, "OVERLAY")
-						PartyMemberFrame.potr:SetFont(STANDARD_TEXT_FONT, 9)
-						PartyMemberFrame.potr:SetPoint("RIGHT", _G["PartyMemberFrame" .. id .. "ManaBar"], "RIGHT", 0, 0)
-					end
-
-					local curP = 1
-					local maxP = 1
-					if UnitPowerMax("PARTY" .. id) > 0 then
-						curP = UnitPower("PARTY" .. id)
-						maxP = UnitPowerMax("PARTY" .. id)
-					end
-
-					if GetCVar("statusTextDisplay") == "PERCENT" then
-						PartyMemberFrame.potc:SetText(string.format("%.0f", curP / maxP * 100) .. "%")
-						PartyMemberFrame.potl:SetText("")
-						PartyMemberFrame.potr:SetText("")
-					elseif GetCVar("statusTextDisplay") == "NUMERIC" then
-						PartyMemberFrame.potc:SetText(string.format("%s/%s", DUnitFrames:NN(curP), DUnitFrames:NN(maxP)))
-						PartyMemberFrame.potl:SetText("")
-						PartyMemberFrame.potr:SetText("")
-					elseif GetCVar("statusTextDisplay") == "BOTH" then
-						PartyMemberFrame.potc:SetText("")
-						PartyMemberFrame.potl:SetText(string.format("%.0f", curP / maxP * 100) .. "%")
-						PartyMemberFrame.potr:SetText(string.format("%s", DUnitFrames:NN(curP)))
-					else
-						PartyMemberFrame.potc:SetText("")
-						PartyMemberFrame.potl:SetText("")
-						PartyMemberFrame.potr:SetText("")
-					end
-				end
-
-				C_Timer.After(0.05, PartyMemberFrame.Think)
-			end
-
-			PartyMemberFrame.Think()
-			hooksecurefunc(_G["PartyMemberFrame" .. id .. "Name"], "SetText", function(sel, text, ...)
-				if sel.dufsettext then return end
-				sel.dufsettext = true
-				DUnitFrames:SetFont(sel, DUnitFrames:GetConfig("namesize", 10))
-				if not InCombatLockdown() then
-					if DUnitFrames:GetConfig("namemode", "Over Portrait") == "Hide" then
-						sel:SetAlpha(0)
-					else
-						sel:SetAlpha(1)
-					end
-				end
-
-				sel.dufsettext = false
-			end)
-
-			_G["PartyMemberFrame" .. id .. "Name"]:SetText(_G["PartyMemberFrame" .. id .. "Name"]:GetText())
-			hooksecurefunc(_G["PartyMemberFrame" .. id .. "Texture"], "SetVertexColor", function(sel, oR, oG, oB)
-				if sel.dufsetvertexcolor then return end
-				sel.dufsetvertexcolor = true
-				local r, g, b, isDefault = DUnitFrames:GetBorderColor("PARTY" .. id, sel)
-				if r and g and b and not isDefault then
-					sel:SetVertexColor(r, g, b, 1)
-				else
-					sel:SetVertexColor(oR, oG, oB, 1)
-				end
-
-				sel.dufsetvertexcolor = false
-			end)
-
-			_G["PartyMemberFrame" .. id .. "Texture"]:SetVertexColor(1, 1, 1)
-			C_Timer.After(2, function()
-				if _G["PartyFrameXPBar" .. id] then
-					hooksecurefunc(_G["PartyFrameXPBar" .. id].textureLvlBg, "SetVertexColor", function(sel, oR, oG, oB)
-						if sel.dufsetvertexcolor then return end
-						sel.dufsetvertexcolor = true
-						local r, g, b, isDefault = DUnitFrames:GetBorderColor("PARTY" .. id, sel)
-						if r and g and b and not isDefault then
-							sel:SetVertexColor(r, g, b, 1)
-						else
-							sel:SetVertexColor(oR, oG, oB, 1)
-						end
-
-						sel.dufsetvertexcolor = false
-					end)
-
-					_G["PartyFrameXPBar" .. id].textureLvlBg:SetVertexColor(1, 1, 1)
-				end
-			end)
-		end
+	local function GetUnit()
+		return GetMemberUnit(memberFrame)
 	end
 
-	for i = 1, 4 do
-		for id = 1, 4 do
-			local debuff = _G["PartyMemberFrame" .. i .. "Debuff" .. id]
-			local parent = _G["PartyMemberFrame" .. i .. "Debuff" .. id - 1]
-			if parent == nil then parent = _G["PartyMemberFrame" .. i] end
-			if debuff then
-				hooksecurefunc(debuff, "SetPoint", function(sel)
-					if sel.dufsetpoint then return end
-					sel.dufsetpoint = true
-					sel:ClearAllPoints()
-					if parent == _G["PartyMemberFrame" .. i] then
-						local py = -6
-						sel:SetPoint("BOTTOMLEFT", parent, "BOTTOMRIGHT", -80, py)
-					else
-						sel:SetPoint("LEFT", parent, "RIGHT", 4, 0)
-					end
+	local function GetPetUnit()
+		return GetMemberPetUnit(memberFrame)
+	end
 
-					sel.dufsetpoint = false
-				end)
+	local function GetHealthValues()
+		local u = GetUnit()
+		return UnitHealth(u), UnitHealthMax(u)
+	end
 
-				debuff:ClearAllPoints()
-				debuff:SetPoint("LEFT", parent, "RIGHT", 4, 0)
-			end
+	local function GetPowerValues()
+		local u = GetUnit()
+		return UnitPower(u), UnitPowerMax(u)
+	end
+
+	if healthBar then
+		DUnitFrames:RegisterStatusBar(healthBar, {
+			["getUnit"] = GetUnit,
+			["isHealth"] = true,
+			["isModern"] = true,
+			["mask"] = healthContainer and healthContainer.HealthBarMask,
+			["defaultAtlas"] = "UI-HUD-UnitFrame-Party-PortraitOn-Bar-Health",
+			["statusAtlas"] = "UI-HUD-UnitFrame-Party-PortraitOn-Bar-Health-Status"
+		})
+	end
+
+	if manaBar then
+		DUnitFrames:RegisterStatusBar(manaBar, {
+			["getUnit"] = GetUnit,
+			["isHealth"] = false,
+			["isModern"] = true,
+			["mask"] = manaBar.ManaBarMask,
+			["defaultAtlas"] = "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Mana"
+		})
+	end
+
+	if memberFrame.Texture then DUnitFrames:RegisterBorderTexture(memberFrame.Texture, GetUnit, true) end
+	if memberFrame.VehicleTexture then DUnitFrames:RegisterBorderTexture(memberFrame.VehicleTexture, GetUnit, true) end
+	if memberFrame.PetFrame and memberFrame.PetFrame.Texture then DUnitFrames:RegisterBorderTexture(memberFrame.PetFrame.Texture, GetPetUnit, true) end
+
+	if healthContainer then
+		if healthContainer.LeftText then DUnitFrames:HookStatusBarText(healthContainer.LeftText, GetHealthValues, healthBar) end
+		if healthContainer.RightText then DUnitFrames:HookStatusBarText(healthContainer.RightText, GetHealthValues, healthBar) end
+		if healthContainer.CenterText then DUnitFrames:HookStatusBarText(healthContainer.CenterText, GetHealthValues, healthBar) end
+	end
+
+	if manaBar then
+		if manaBar.LeftText then DUnitFrames:HookStatusBarText(manaBar.LeftText, GetPowerValues, manaBar) end
+		if manaBar.RightText then DUnitFrames:HookStatusBarText(manaBar.RightText, GetPowerValues, manaBar) end
+		if manaBar.CenterText then DUnitFrames:HookStatusBarText(manaBar.CenterText, GetPowerValues, manaBar) end
+	end
+
+	if nameFS then
+		DUnitFrames:RegisterNameText(nameFS, {
+			["owner"] = memberFrame,
+			["portrait"] = portrait,
+			["healthBar"] = healthBar,
+			["healthAnchor"] = healthContainer or healthBar,
+			["manaBar"] = manaBar,
+			["overPortraitY"] = 3,
+			["overHealthY"] = 3
+		})
+	end
+
+	DUnitFrames:SafeHook(memberFrame, "ToPlayerArt", function(sel) RefreshModernMemberFrame(sel) end)
+	DUnitFrames:SafeHook(memberFrame, "ToCharacterStyleArt", function(sel) RefreshModernMemberFrame(sel) end)
+	DUnitFrames:SafeHook(memberFrame, "ToVehicleArt", function(sel) RefreshModernMemberFrame(sel) end)
+	DUnitFrames:SafeHook(memberFrame, "UpdateMember", function(sel) RefreshModernMemberFrame(sel) end)
+	DUnitFrames:SafeHook(memberFrame, "UpdateNameTextAnchors", function(sel)
+		if sel.Name then
+			local nst = DUnitFrames:GetState(sel.Name)
+			if nst.nameEntry then DUnitFrames:PositionNameEntry(nst.nameEntry) end
+		end
+	end)
+
+	RefreshModernMemberFrame(memberFrame)
+end
+
+local function SyncModernPartyFrames()
+	if not PartyFrame or not PartyFrame.PartyMemberFramePool then return end
+	for memberFrame in PartyFrame.PartyMemberFramePool:EnumerateActive() do
+		SetupModernMemberFrame(memberFrame)
+	end
+end
+
+local function ApplyLegacyBarText(overlay, cur, max)
+	if not DUnitFrames:CanAccessValues(cur, max) or max <= 0 then
+		overlay.center:SetText("")
+		overlay.left:SetText("")
+		overlay.right:SetText("")
+		return
+	end
+	local mode = GetCVar("statusTextDisplay")
+	if mode == "PERCENT" then
+		overlay.center:SetText(DUnitFrames:PN(cur, max))
+		overlay.left:SetText("")
+		overlay.right:SetText("")
+	elseif mode == "NUMERIC" then
+		overlay.center:SetText(string.format("%s/%s", tostring(DUnitFrames:NN(cur)), tostring(DUnitFrames:NN(max))))
+		overlay.left:SetText("")
+		overlay.right:SetText("")
+	elseif mode == "BOTH" then
+		overlay.center:SetText("")
+		overlay.left:SetText(DUnitFrames:PN(cur, max))
+		overlay.right:SetText(tostring(DUnitFrames:NN(cur)))
+	else
+		overlay.center:SetText("")
+		overlay.left:SetText("")
+		overlay.right:SetText("")
+	end
+end
+
+local function UpdateLegacyPartyUnit(id)
+	local ov = legacyOverlays[id]
+	if not ov then return end
+	local unit = "party" .. id
+	if not UnitExists(unit) then
+		ov.hp.center:SetText("")
+		ov.hp.left:SetText("")
+		ov.hp.right:SetText("")
+		ov.power.center:SetText("")
+		ov.power.left:SetText("")
+		ov.power.right:SetText("")
+		return
+	end
+	ApplyLegacyBarText(ov.hp, UnitHealth(unit), UnitHealthMax(unit))
+	ApplyLegacyBarText(ov.power, UnitPower(unit), UnitPowerMax(unit))
+end
+
+function DUnitFrames:UpdateLegacyPartyTexts()
+	if isModern then return end
+	for id = 1, 4 do
+		UpdateLegacyPartyUnit(id)
+	end
+end
+
+function DUnitFrames:UpdatePartyTextures()
+	if isModern then
+		SyncModernPartyFrames()
+		return
+	end
+	local texPath = DUnitFrames:GetMediaPath() .. "UI-PartyFrame"
+	for id = 1, 4 do
+		local tex = _G["PartyMemberFrame" .. id .. "Texture"]
+		if tex then
+			tex:SetTexture(texPath)
+			local st = DUnitFrames:GetState(tex)
+			if st.borderEntry then DUnitFrames:ApplyBorderEntry(st.borderEntry) end
 		end
 	end
 end
 
 function DUnitFrames:UpdatePartyMemberFrames()
+	if isModern then
+		SyncModernPartyFrames()
+		return
+	end
 	for id = 1, 4 do
-		local PartyMemberFrame = _G["PartyMemberFrame" .. id]
-		if PartyMemberFrame then
-			_G["PartyMemberFrame" .. id .. "HealthBar"]:SetHeight(1)
-			_G["PartyMemberFrame" .. id .. "ManaBar"]:SetHeight(1)
-			_G["PartyMemberFrame" .. id .. "ManaBar"]:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+		local entry = legacyFrames[id]
+		if entry then
+			if entry.healthBar then
+				DUnitFrames:WithLock(entry.healthBar, "layout", function()
+					entry.healthBar:SetHeight(13)
+					entry.healthBar:ClearAllPoints()
+					entry.healthBar:SetPoint("TOPLEFT", 45, -16)
+				end)
+			end
+			if entry.manaBar and entry.healthBar then
+				DUnitFrames:WithLock(entry.manaBar, "layout", function()
+					entry.manaBar:ClearAllPoints()
+					entry.manaBar:SetPoint("TOP", entry.healthBar, "BOTTOM", 0, -1)
+				end)
+			end
 		end
 	end
+end
+
+local function CreateBarOverlay(bar, fontSize)
+	local center = bar:CreateFontString(nil, "OVERLAY")
+	center:SetPoint("CENTER", bar, "CENTER", 0, 0)
+	DUnitFrames:SetFont(center, fontSize)
+
+	local left = bar:CreateFontString(nil, "OVERLAY")
+	left:SetPoint("LEFT", bar, "LEFT", 0, 0)
+	DUnitFrames:SetFont(left, fontSize)
+
+	local right = bar:CreateFontString(nil, "OVERLAY")
+	right:SetPoint("RIGHT", bar, "RIGHT", 0, 0)
+	DUnitFrames:SetFont(right, fontSize)
+
+	return {
+		["center"] = center,
+		["left"] = left,
+		["right"] = right
+	}
+end
+
+local function ApplyLegacyDebuffAnchor(debuff, prev, pf)
+	debuff:ClearAllPoints()
+	if prev == pf then
+		debuff:SetPoint("BOTTOMLEFT", prev, "BOTTOMRIGHT", -80, -6)
+	else
+		debuff:SetPoint("LEFT", prev, "RIGHT", 4, 0)
+	end
+end
+
+local function HookLegacyPartyDebuffs(pf, id)
+	for d = 1, 4 do
+		local debuff = _G["PartyMemberFrame" .. id .. "Debuff" .. d]
+		local prev = d == 1 and pf or _G["PartyMemberFrame" .. id .. "Debuff" .. (d - 1)]
+		if debuff and prev then
+			DUnitFrames:SafeHook(debuff, "SetPoint", function(sel)
+				DUnitFrames:WithLock(sel, "debuffPoint", function() ApplyLegacyDebuffAnchor(sel, prev, pf) end)
+			end)
+			ApplyLegacyDebuffAnchor(debuff, prev, pf)
+		end
+	end
+end
+
+local function SetupLegacyPartyFrames()
+	local texPath = DUnitFrames:GetMediaPath() .. "UI-PartyFrame"
+	for id = 1, 4 do
+		local pf = _G["PartyMemberFrame" .. id]
+		if pf then
+			local unit = "party" .. id
+			local healthBar = _G["PartyMemberFrame" .. id .. "HealthBar"]
+			local manaBar = _G["PartyMemberFrame" .. id .. "ManaBar"]
+			local borderTex = _G["PartyMemberFrame" .. id .. "Texture"]
+			local bg = _G["PartyMemberFrame" .. id .. "Background"]
+			local nameFS = _G["PartyMemberFrame" .. id .. "Name"]
+			local portrait = _G["PartyMemberFrame" .. id .. "Portrait"]
+
+			legacyFrames[id] = {
+				["frame"] = pf,
+				["healthBar"] = healthBar,
+				["manaBar"] = manaBar,
+				["borderTex"] = borderTex
+			}
+
+			if borderTex then
+				borderTex:SetTexture(texPath)
+				DUnitFrames:RegisterBorderTexture(borderTex, unit, false)
+			end
+
+			if healthBar then
+				DUnitFrames:RegisterStatusBar(healthBar, {
+					["unit"] = unit,
+					["isHealth"] = true,
+					["isModern"] = false
+				})
+				DUnitFrames:SafeHook(healthBar, "SetHeight", function(sel)
+					DUnitFrames:WithLock(sel, "layout", function() sel:SetHeight(13) end)
+				end)
+				DUnitFrames:SafeHook(healthBar, "SetPoint", function(sel)
+					DUnitFrames:WithLock(sel, "layout", function() sel:SetPoint("TOPLEFT", 45, -16) end)
+				end)
+			end
+
+			if manaBar and healthBar then
+				DUnitFrames:RegisterStatusBar(manaBar, {
+					["unit"] = unit,
+					["isHealth"] = false,
+					["isModern"] = false
+				})
+				DUnitFrames:SafeHook(manaBar, "SetPoint", function(sel)
+					DUnitFrames:WithLock(sel, "layout", function()
+						sel:ClearAllPoints()
+						sel:SetPoint("TOP", healthBar, "BOTTOM", 0, -1)
+					end)
+				end)
+			end
+
+			if bg then DUnitFrames:SetFrameHidden(bg, true) end
+
+			if nameFS then
+				DUnitFrames:RegisterNameText(nameFS, {
+					["owner"] = pf,
+					["portrait"] = portrait,
+					["healthBar"] = healthBar,
+					["manaBar"] = manaBar,
+					["overPortraitY"] = 3,
+					["overHealthY"] = 3
+				})
+			end
+
+			if healthBar and manaBar then
+				legacyOverlays[id] = {
+					["hp"] = CreateBarOverlay(healthBar, 10),
+					["power"] = CreateBarOverlay(manaBar, 9)
+				}
+			end
+
+			HookLegacyPartyDebuffs(pf, id)
+
+			C_Timer.After(2, function()
+				local xpBar = _G["PartyFrameXPBar" .. id]
+				if xpBar and xpBar.textureLvlBg then DUnitFrames:RegisterBorderTexture(xpBar.textureLvlBg, unit, false) end
+			end)
+		end
+	end
+
+	local ev = CreateFrame("Frame")
+	ev:RegisterEvent("UNIT_HEALTH")
+	ev:RegisterEvent("UNIT_MAXHEALTH")
+	ev:RegisterEvent("UNIT_POWER_UPDATE")
+	ev:RegisterEvent("UNIT_MAXPOWER")
+	ev:RegisterEvent("UNIT_DISPLAYPOWER")
+	ev:RegisterEvent("GROUP_ROSTER_UPDATE")
+	ev:RegisterEvent("CVAR_UPDATE")
+	ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+	ev:SetScript("OnEvent", function(_, event, unit)
+		if event == "GROUP_ROSTER_UPDATE" or event == "CVAR_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
+			DUnitFrames:UpdateLegacyPartyTexts()
+			DUnitFrames:UpdateBorderColors()
+			DUnitFrames:UpdateBarColors()
+		elseif type(unit) == "string" then
+			local id = tonumber(string.match(unit, "^party(%d)$"))
+			if id then UpdateLegacyPartyUnit(id) end
+		end
+	end)
+
+	DUnitFrames:UpdatePartyMemberFrames()
+	DUnitFrames:UpdateLegacyPartyTexts()
+end
+
+function DUnitFrames:PartyMemberFramesSetup()
+	isModern = DUnitFrames:IsModernPartyFrame()
+	if isModern then
+		DUnitFrames:SafeHook(PartyFrame, "InitializePartyMemberFrames", SyncModernPartyFrames)
+		DUnitFrames:SafeHook(PartyFrame, "UpdateMemberFrames", SyncModernPartyFrames)
+		DUnitFrames:SafeHook(PartyFrame, "UpdatePartyFrames", SyncModernPartyFrames)
+
+		local ev = CreateFrame("Frame")
+		ev:RegisterEvent("GROUP_ROSTER_UPDATE")
+		ev:RegisterEvent("UNIT_FACTION")
+		ev:RegisterEvent("UNIT_CONNECTION")
+		ev:SetScript("OnEvent", function(_, event, unit)
+			if event == "GROUP_ROSTER_UPDATE" or (type(unit) == "string" and string.match(unit, "^party%d$")) then SyncModernPartyFrames() end
+		end)
+
+		SyncModernPartyFrames()
+		return
+	end
+
+	SetupLegacyPartyFrames()
 end

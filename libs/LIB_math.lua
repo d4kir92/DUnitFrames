@@ -1,112 +1,109 @@
 local _, DUnitFrames = ...
-function DUnitFrames:NN(value, short)
-	value = tonumber(value) or value
-	if DUnitFrames:GetConfig("numbermode", "X.X Dynamic") == "X Dynamic" then
-		if value > 999999999 then
-			if short then return format("%.0f B", value / 1000000000) end
-			return format("%.0f B", value / 1000000000)
-		elseif value > 999999 then
-			if short then return format("%.0f M", value / 1000000) end
-			return format("%.0f M", value / 1000000)
-		elseif value > 999 then
-			if short then return format("%.0f K", value / 1000) end
-			return format("%.0f K", value / 1000)
-		else
-			return value
+
+function DUnitFrames:Clamp(val, minVal, maxVal)
+	if val < minVal then return minVal end
+	if val > maxVal then return maxVal end
+	return val
+end
+
+function DUnitFrames:DottedNumber(num)
+	if not DUnitFrames:CanAccessValue(num) then return "" end
+	local n = tonumber(num)
+	if not n then return tostring(num or "") end
+	local neg = n < 0
+	if neg then n = -n end
+	local intPart = tostring(math.floor(n + 0.5))
+	local rev = intPart:reverse():gsub("(%d%d%d)", "%1."):gsub("%.$", "")
+	local formatted = rev:reverse()
+	if neg then return "-" .. formatted end
+	return formatted
+end
+
+function DUnitFrames:NN(value)
+	if not DUnitFrames:CanAccessValue(value) then return "" end
+	local n = tonumber(value)
+	if not n then return value end
+	local mode = DUnitFrames:GetConfig("numbermode", "X.X Dynamic")
+	if mode == "X Dynamic" then
+		if n > 999999999 then
+			return format("%.0f B", n / 1000000000)
+		elseif n > 999999 then
+			return format("%.0f M", n / 1000000)
+		elseif n > 999 then
+			return format("%.0f K", n / 1000)
 		end
-	elseif DUnitFrames:GetConfig("numbermode", "X.X Dynamic") == "X.X Dynamic" then
-		if value > 999999999 then
-			if short then return format("%.1f B", value / 1000000000) end
-			return format("%.1f B", value / 1000000000)
-		elseif value > 999999 then
-			if short then return format("%.1f M", value / 1000000) end
-			return format("%.1f M", value / 1000000)
-		elseif value > 999 then
-			if short then return format("%.1f K", value / 1000) end
-			return format("%.1f K", value / 1000)
-		else
-			return value
+		return n
+	elseif mode == "X.X Dynamic" then
+		if n > 999999999 then
+			return format("%.1f B", n / 1000000000)
+		elseif n > 999999 then
+			return format("%.1f M", n / 1000000)
+		elseif n > 999 then
+			return format("%.1f K", n / 1000)
 		end
-	elseif DUnitFrames:GetConfig("numbermode", "X.X Dynamic") == "X.XX Dynamic" then
-		if value > 999999999 then
-			if short then return format("%.2f B", value / 1000000000) end
-			return format("%.2f B", value / 1000000000)
-		elseif value > 999999 then
-			if short then return format("%.2f M", value / 1000000) end
-			return format("%.2f M", value / 1000000)
-		elseif value > 999 then
-			if short then return format("%.2f K", value / 1000) end
-			return format("%.2f K", value / 1000)
-		else
-			return value
+		return n
+	elseif mode == "X.XX Dynamic" then
+		if n > 999999999 then
+			return format("%.2f B", n / 1000000000)
+		elseif n > 999999 then
+			return format("%.2f M", n / 1000000)
+		elseif n > 999 then
+			return format("%.2f K", n / 1000)
 		end
-	elseif DUnitFrames:GetConfig("numbermode", "X.X Dynamic") == "X.XXX" then
-		return DUnitFrames:DottedNumber(value)
-	elseif DUnitFrames:GetConfig("numbermode", "X.X Dynamic") == "XK" then
-		if value > 1000 then
-			return format("%.0f K", value / 1000)
-		else
-			return value
-		end
-	elseif DUnitFrames:GetConfig("numbermode", "X.X Dynamic") == "X.XK" then
-		if value > 1000 then
-			return format("%.1f K", value / 1000)
-		else
-			return value
-		end
-	elseif DUnitFrames:GetConfig("numbermode", "X.X Dynamic") == "X.XXK" then
-		if value > 1000 then
-			return format("%.2f K", value / 1000)
-		else
-			return value
-		end
-	else
-		return value
+		return n
+	elseif mode == "X.XXX" then
+		return DUnitFrames:DottedNumber(n)
+	elseif mode == "XK" then
+		if n > 1000 then return format("%.0f K", n / 1000) end
+		return n
+	elseif mode == "X.XK" then
+		if n > 1000 then return format("%.1f K", n / 1000) end
+		return n
+	elseif mode == "X.XXK" then
+		if n > 1000 then return format("%.2f K", n / 1000) end
+		return n
 	end
+	return n
 end
 
 function DUnitFrames:PN(vcur, vmax)
-	if vcur == nil or vmax == nil then return end
-	vcur = tonumber(vcur)
-	vmax = tonumber(vmax)
-	if vmax > 0 then
-		local value = vcur / vmax * 100
-		if DUnitFrames:GetConfig("percentmode", "X.X%") == "X.X%" then
-			value = string.format("%.1f", value)
-		elseif DUnitFrames:GetConfig("percentmode", "X.X%") == "X.XX%" then
-			value = string.format("%.2f", value)
-		else
-			value = string.format("%d", value)
-		end
-		return value .. "%"
-	else
-		return ""
+	if vcur == nil or vmax == nil then return "" end
+	if not DUnitFrames:CanAccessValues(vcur, vmax) then return "" end
+	local cur = tonumber(vcur)
+	local max = tonumber(vmax)
+	if not cur or not max or max <= 0 then return "" end
+	local pct = cur / max * 100
+	local mode = DUnitFrames:GetConfig("percentmode", "X.X%")
+	if mode == "X.X%" then
+		return string.format("%.1f%%", pct)
+	elseif mode == "X.XX%" then
+		return string.format("%.2f%%", pct)
 	end
+	return string.format("%d%%", pct)
 end
 
-function DUnitFrames:ModifyText(text, cur, max, from)
-	if text then
-		text = string.gsub(text, "%.", "") -- remove point
-		if text == "" then return "" end
-		local tex = tonumber(text)
-		if tex then
-			if type(tex) == "number" then return DUnitFrames:NN(cur) end
-		else
-			if string.find(text, "%", 1, true) then
-				return DUnitFrames:PN(cur, max)
-			else
-				local c, m = strsplit("/", text)
-				c = tonumber(c)
-				m = tonumber(m)
-				if c and m then
-					return DUnitFrames:NN(c) .. "/" .. DUnitFrames:NN(m)
-				else
-					return text
-				end
-			end
+local function IsNumericToken(str)
+	if type(str) ~= "string" then return false end
+	return string.match(str, "^%s*[%d%.,]+%s*[KMBkmb]?%s*$") ~= nil
+end
+
+function DUnitFrames:ModifyText(text, cur, max)
+	if not DUnitFrames:CanAccessValues(text, cur, max) then return text end
+	if type(text) ~= "string" or text == "" then return text end
+	if string.find(text, "%", 1, true) then return DUnitFrames:PN(cur, max) end
+	local mode = DUnitFrames:GetConfig("numbermode", "X.X Dynamic")
+	if string.find(text, "/", 1, true) then
+		local left, right = strsplit("/", text)
+		if IsNumericToken(left) and IsNumericToken(right) then
+			if mode == "Default" then return text end
+			local sep = string.find(text, " / ", 1, true) and " / " or "/"
+			return tostring(DUnitFrames:NN(cur)) .. sep .. tostring(DUnitFrames:NN(max))
 		end
-	else
 		return text
 	end
-	return "ERROR! SEND TO DEVELOPER (DUnitFrames) " .. tostring(text) .. " from: " .. tostring(from)
+	if IsNumericToken(text) then
+		if mode == "Default" then return text end
+		return tostring(DUnitFrames:NN(cur))
+	end
+	return text
 end

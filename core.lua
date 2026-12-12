@@ -1,126 +1,1228 @@
--- By D4KiR
 local _, DUnitFrames = ...
-DUFHIDDEN = CreateFrame("FRAME", "DUFHIDDEN", UIParent)
-DUFHIDDEN:Hide()
+
+local MEDIA_PATH = "Interface\\Addons\\DUnitFrames\\media\\"
+local DEFAULT_LEGACY_BAR = "Interface\\TargetingFrame\\UI-StatusBar"
+
+local hiddenFrame = CreateFrame("Frame", nil, UIParent)
+hiddenFrame:Hide()
+
+local stateMap = setmetatable({}, {__mode = "k"})
+local hookedMap = setmetatable({}, {__mode = "k"})
+local lockMap = setmetatable({}, {__mode = "k"})
+local originalParentMap = setmetatable({}, {__mode = "k"})
+local portraitCustomMap = setmetatable({}, {__mode = "k"})
+local portraitMaskMap = setmetatable({}, {__mode = "k"})
+local spacerMap = setmetatable({}, {__mode = "k"})
+
+local borderRegistry = {}
+local statusBarRegistry = {}
+local statusTextRegistry = {}
+local nameRegistry = {}
+local targetControllers = {}
+
+function DUnitFrames:GetMediaPath()
+	return MEDIA_PATH
+end
+
+function DUnitFrames:GetHiddenFrame()
+	return hiddenFrame
+end
+
+function DUnitFrames:GetState(obj)
+	local st = stateMap[obj]
+	if st == nil then
+		st = {}
+		stateMap[obj] = st
+	end
+	return st
+end
+
+function DUnitFrames:SafeHook(obj, method, fn)
+	if not obj or not obj[method] then return false end
+	local hooks = hookedMap[obj]
+	if hooks and hooks[method] then return false end
+	if not hooks then
+		hooks = {}
+		hookedMap[obj] = hooks
+	end
+	hooks[method] = true
+	hooksecurefunc(obj, method, fn)
+	return true
+end
+
+function DUnitFrames:WithLock(obj, key, fn)
+	local locks = lockMap[obj]
+	if locks and locks[key] then return end
+	if not locks then
+		locks = {}
+		lockMap[obj] = locks
+	end
+	locks[key] = true
+	fn()
+	locks[key] = false
+end
+
+function DUnitFrames:SetFrameHidden(frame, hidden)
+	if not frame then return end
+	if hidden then
+		if originalParentMap[frame] == nil then originalParentMap[frame] = frame:GetParent() end
+		if frame:GetParent() ~= hiddenFrame then frame:SetParent(hiddenFrame) end
+	elseif originalParentMap[frame] ~= nil then
+		if frame:GetParent() ~= originalParentMap[frame] then frame:SetParent(originalParentMap[frame]) end
+	end
+end
+
+function DUnitFrames:IsModernPlayerFrame()
+	return PlayerFrame ~= nil and PlayerFrame.PlayerFrameContainer ~= nil and PlayerFrame.PlayerFrameContent ~= nil
+end
+
+function DUnitFrames:IsModernTargetFrame(frame)
+	return frame ~= nil and frame.TargetFrameContainer ~= nil and frame.TargetFrameContent ~= nil
+end
+
+function DUnitFrames:IsModernPartyFrame()
+	return PartyFrame ~= nil and PartyFrame.PartyMemberFramePool ~= nil
+end
+
+function DUnitFrames:IsModernUnitFrames()
+	return DUnitFrames:IsModernPlayerFrame()
+end
+
+function DUnitFrames:IsClassicOffset()
+	local build = DUnitFrames:GetWoWBuild()
+	return build == "CLASSIC" or build == "TBC" or build == "MISTS"
+end
+
 function DUnitFrames:HPHeight()
 	local height = DUnitFrames:GetConfig("hpheight", 27)
 	if height >= 28 then height = 38 end
 	return height
 end
 
-function DUnitFrames:DottedNumber(num)
-	local revnum = tostring(num):reverse()
-	local ret = ""
-	for i = 0, strlen(revnum), 4 do
-		local first = string.sub(revnum, i, i + 3)
-		if first ~= nil then
-			if i ~= 0 then ret = ret .. "." end
-			ret = ret .. first
-		end
-	end
-	return ret:reverse()
-end
-
 function DUnitFrames:GetDisplayMode()
 	return GetCVar("statusTextDisplay")
 end
 
-hooksecurefunc("UnitFramePortrait_Update", function(self, ...)
-	if self.unit == nil or self.portrait == nil then return end
-	if DUnitFrames:GetName(self) == "TargetFrameToT" then -- IMPORTANT
+function DUnitFrames:GetCustomBarTexturePath()
+	local idx = DUnitFrames:GetConfig("bartexture", 0)
+	if type(idx) == "number" and idx > 0 then return MEDIA_PATH .. "bars\\bar_" .. idx end
+	return nil
+end
+
+local function AtlasExists(atlasName)
+	if not atlasName then return false end
+	if C_Texture and C_Texture.GetAtlasInfo then return C_Texture.GetAtlasInfo(atlasName) ~= nil end
+	if GetAtlasInfo then return GetAtlasInfo(atlasName) ~= nil end
+	return false
+end
+
+function DUnitFrames:EnsureMask(texture, mask)
+	if not texture or not mask then return end
+	local attached = false
+	if texture.GetNumMaskTextures and texture.GetMaskTexture then
+		local count = texture:GetNumMaskTextures() or 0
+		for i = 1, count do
+			if texture:GetMaskTexture(i) == mask then
+				attached = true
+				break
+			end
+		end
+	end
+	if not attached and texture.AddMaskTexture then texture:AddMaskTexture(mask) end
+	if texture.SetTexelSnappingBias then texture:SetTexelSnappingBias(0) end
+	if texture.SetSnapToPixelGrid then texture:SetSnapToPixelGrid(false) end
+end
+
+local function GetUnitReactionColor(unit)
+	if GameTooltip_UnitColor then
+		local r, g, b = GameTooltip_UnitColor(unit)
+		if DUnitFrames:CanAccessValues(r, g, b) and r and g and b then return r, g, b end
+	end
+	if UnitSelectionColor then
+		local r, g, b = UnitSelectionColor(unit)
+		if DUnitFrames:CanAccessValues(r, g, b) and r and g and b then return r, g, b end
+	end
+	return 1, 1, 1
+end
+
+local function GetSafeClassEng(unit)
+	local _, classEng = UnitClass(unit)
+	if DUnitFrames:CanAccessValue(classEng) then return classEng end
+	return nil
+end
+
+local function IsSafePlayer(unit)
+	local isPlayer = UnitIsPlayer(unit)
+	return DUnitFrames:CanAccessValue(isPlayer) and isPlayer == true
+end
+
+function DUnitFrames:GetBorderColor(unit, region)
+	local st = region and DUnitFrames:GetState(region) or nil
+	if st and st.origR == nil and region.GetVertexColor then
+		local r, g, b = region:GetVertexColor()
+		if DUnitFrames:CanAccessValues(r, g, b) then
+			st.origR, st.origG, st.origB = r, g, b
+		else
+			st.origR, st.origG, st.origB = 1, 1, 1
+		end
+	end
+	local mode = DUnitFrames:GetConfig("bordermode", "Class+Status")
+	if mode == "Dark" then
+		return 0.1, 0.1, 0.1, false
+	elseif mode == "Black" then
+		return 0, 0, 0, false
+	elseif mode == "Default" then
+		if st then return st.origR or 1, st.origG or 1, st.origB or 1, true end
+		return 1, 1, 1, true
+	end
+	if not unit or not UnitExists(unit) then
+		if st then return st.origR or 1, st.origG or 1, st.origB or 1, true end
+		return 1, 1, 1, true
+	end
+	local classEng = GetSafeClassEng(unit)
+	if mode == "Class+Status" then
+		if classEng ~= nil and IsSafePlayer(unit) then
+			local r, g, b = DUnitFrames:GetClassColor(classEng)
+			return r, g, b, false
+		end
+		local r, g, b = GetUnitReactionColor(unit)
+		return r, g, b, false
+	elseif mode == "Class" then
+		if classEng ~= nil and IsSafePlayer(unit) then
+			local r, g, b = DUnitFrames:GetClassColor(classEng)
+			return r, g, b, false
+		end
+		return nil, nil, nil, false
+	elseif mode == "Status" then
+		local r, g, b = GetUnitReactionColor(unit)
+		return r, g, b, false
+	end
+	if st then return st.origR or 1, st.origG or 1, st.origB or 1, true end
+	return 1, 1, 1, true
+end
+
+function DUnitFrames:GetBarColor(unit, bar)
+	local st = bar and DUnitFrames:GetState(bar) or nil
+	if st and st.origBarR == nil and bar.GetStatusBarColor then
+		local r, g, b = bar:GetStatusBarColor()
+		if DUnitFrames:CanAccessValues(r, g, b) then
+			st.origBarR, st.origBarG, st.origBarB = r, g, b
+		end
+	end
+	if unit and UnitExists(unit) then
+		if UnitPlayerControlled and UnitIsTapDenied then
+			local pc = UnitPlayerControlled(unit)
+			local tap = UnitIsTapDenied(unit)
+			if DUnitFrames:CanAccessValues(pc, tap) and not pc and tap then return 0.75, 0.75, 0.75 end
+		end
+		local conn = UnitIsConnected(unit)
+		if DUnitFrames:CanAccessValue(conn) and not conn then return 0.5, 0.5, 0.5 end
+	end
+	local mode = DUnitFrames:GetConfig("barmode", "Class+Status")
+	if not unit or not UnitExists(unit) or mode == "Default" then return nil, nil, nil end
+	local classEng = GetSafeClassEng(unit)
+	if mode == "Class+Status" then
+		if classEng ~= nil and IsSafePlayer(unit) then return DUnitFrames:GetClassColor(classEng) end
+		return GetUnitReactionColor(unit)
+	elseif mode == "Class" then
+		if classEng ~= nil and IsSafePlayer(unit) then return DUnitFrames:GetClassColor(classEng) end
+	elseif mode == "Status" then
+		return GetUnitReactionColor(unit)
+	end
+	return nil, nil, nil
+end
+
+function DUnitFrames:GetPowerColor(unit)
+	if not unit or not UnitExists(unit) then return 0, 0.5, 1 end
+	local powerType, powerToken, altR, altG, altB = UnitPowerType(unit)
+	if not DUnitFrames:CanAccessValues(powerType, powerToken) then return 0, 0.5, 1 end
+	local info = PowerBarColor and (PowerBarColor[powerToken] or PowerBarColor[powerType])
+	if info and info.r then return info.r, info.g, info.b end
+	if DUnitFrames:CanAccessValues(altR, altG, altB) and altR and altG and altB then return altR, altG, altB end
+	return 0, 0.5, 1
+end
+
+local function ResolveUnit(entry)
+	if type(entry.getUnit) == "function" then return entry.getUnit() end
+	return entry.unit
+end
+
+function DUnitFrames:ApplyBorderEntry(entry)
+	local region = entry.region
+	if not region or not region.SetVertexColor then return end
+	local unit = ResolveUnit(entry)
+	DUnitFrames:WithLock(region, "vertexColor", function()
+		local r, g, b, isDefault = DUnitFrames:GetBorderColor(unit, region)
+		if r and g and b and not isDefault then
+			region:SetVertexColor(r, g, b, 1)
+		elseif entry.isModern then
+			region:SetVertexColor(1, 1, 1, 1)
+		else
+			local st = DUnitFrames:GetState(region)
+			region:SetVertexColor(st.origR or 1, st.origG or 1, st.origB or 1, 1)
+		end
+		local spacer = spacerMap[region]
+		if spacer then
+			local sr, sg, sb, sa = region:GetVertexColor()
+			if DUnitFrames:CanAccessValues(sr, sg, sb, sa) then spacer:SetVertexColor(sr, sg, sb, sa or 1) end
+		end
+	end)
+end
+
+function DUnitFrames:RegisterBorderTexture(region, getUnit, isModern)
+	if not region or not region.SetVertexColor then return end
+	local st = DUnitFrames:GetState(region)
+	if st.borderEntry then
+		st.borderEntry.getUnit = getUnit
+		st.borderEntry.isModern = isModern
+		DUnitFrames:ApplyBorderEntry(st.borderEntry)
 		return
 	end
+	local entry = {
+		["region"] = region,
+		["getUnit"] = type(getUnit) == "function" and getUnit or nil,
+		["unit"] = type(getUnit) == "string" and getUnit or nil,
+		["isModern"] = isModern == true
+	}
+	st.borderEntry = entry
+	tinsert(borderRegistry, entry)
+	DUnitFrames:SafeHook(region, "SetVertexColor", function(sel, oR, oG, oB)
+		DUnitFrames:WithLock(sel, "vertexColor", function()
+			local unit = ResolveUnit(entry)
+			local r, g, b, isDefault = DUnitFrames:GetBorderColor(unit, sel)
+			if r and g and b and not isDefault then
+				sel:SetVertexColor(r, g, b, 1)
+			elseif entry.isModern then
+				sel:SetVertexColor(1, 1, 1, 1)
+			elseif DUnitFrames:CanAccessValues(oR, oG, oB) and oR and oG and oB then
+				sel:SetVertexColor(oR, oG, oB, 1)
+			else
+				sel:SetVertexColor(1, 1, 1, 1)
+			end
+			local spacer = spacerMap[sel]
+			if spacer then
+				local sr, sg, sb, sa = sel:GetVertexColor()
+				if DUnitFrames:CanAccessValues(sr, sg, sb, sa) then spacer:SetVertexColor(sr, sg, sb, sa or 1) end
+			end
+		end)
+	end)
+	if isModern and region.SetAtlas then
+		DUnitFrames:SafeHook(region, "SetAtlas", function() DUnitFrames:ApplyBorderEntry(entry) end)
+	end
+	DUnitFrames:ApplyBorderEntry(entry)
+end
 
-	if self.dufsetportrai then return end
-	self.dufsetportrai = true
-	--self.portrait:SetMask( nil )
-	if self.mask == nil then
-		self.mask = self:CreateMaskTexture()
-		self.mask:SetAllPoints(self.portrait)
-		self.mask:SetTexture("Interface/CHARACTERFRAME/TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-		self.portrait:AddMaskTexture(self.mask)
+function DUnitFrames:SetBorderSpacer(region, spacer)
+	if region then spacerMap[region] = spacer end
+end
+
+function DUnitFrames:GetBorderSpacer(region)
+	return region and spacerMap[region] or nil
+end
+
+local function ApplyTextureMask(bar, mask, desaturate)
+	local tex = bar:GetStatusBarTexture()
+	if not tex then return end
+	if desaturate ~= nil and tex.SetDesaturated then tex:SetDesaturated(desaturate) end
+	DUnitFrames:EnsureMask(tex, mask)
+end
+
+local function ApplyModernHealthBar(bar, entry, unit, customPath)
+	local r, g, b = DUnitFrames:GetBarColor(unit, bar)
+	if customPath then
+		bar:SetStatusBarTexture(customPath)
+		ApplyTextureMask(bar, entry.mask, false)
+		if r and g and b then
+			bar:SetStatusBarColor(r, g, b)
+		else
+			bar:SetStatusBarColor(0, 1, 0)
+		end
+		return
+	end
+	local defaultAtlas = entry.getDefaultAtlas and entry.getDefaultAtlas() or entry.defaultAtlas
+	if not (r and g and b) then
+		if AtlasExists(defaultAtlas) then bar:SetStatusBarTexture(defaultAtlas) end
+		ApplyTextureMask(bar, entry.mask, false)
+		bar:SetStatusBarColor(1, 1, 1)
+		return
+	end
+	local statusAtlas = entry.getStatusAtlas and entry.getStatusAtlas() or entry.statusAtlas
+	if AtlasExists(statusAtlas) then
+		bar:SetStatusBarTexture(statusAtlas)
+		ApplyTextureMask(bar, entry.mask, false)
+	else
+		if AtlasExists(defaultAtlas) then bar:SetStatusBarTexture(defaultAtlas) end
+		ApplyTextureMask(bar, entry.mask, true)
+	end
+	bar:SetStatusBarColor(r, g, b)
+end
+
+local function ApplyModernManaBar(bar, entry, unit, customPath, restoreDefault)
+	if customPath then
+		bar:SetStatusBarTexture(customPath)
+		ApplyTextureMask(bar, entry.mask, false)
+		local r, g, b = DUnitFrames:GetPowerColor(unit)
+		bar:SetStatusBarColor(r, g, b)
+		return
+	end
+	if restoreDefault then
+		if UnitFrameManaBar_UpdateType then
+			UnitFrameManaBar_UpdateType(bar)
+		elseif entry.defaultAtlas and AtlasExists(entry.defaultAtlas) then
+			bar:SetStatusBarTexture(entry.defaultAtlas)
+			bar:SetStatusBarColor(1, 1, 1)
+		end
+	end
+	ApplyTextureMask(bar, entry.mask, nil)
+end
+
+local function ApplyLegacyStatusBar(bar, entry, unit, customPath)
+	bar:SetStatusBarTexture(customPath or DEFAULT_LEGACY_BAR)
+	if not entry.isHealth then return end
+	local r, g, b = DUnitFrames:GetBarColor(unit, bar)
+	if r and g and b then
+		bar:SetStatusBarColor(r, g, b)
+		return
+	end
+	local st = DUnitFrames:GetState(bar)
+	if st.origBarR then
+		bar:SetStatusBarColor(st.origBarR, st.origBarG, st.origBarB)
+	else
+		bar:SetStatusBarColor(0, 1, 0)
+	end
+end
+
+function DUnitFrames:ApplyStatusBarEntry(entry, restoreDefault)
+	local bar = entry.bar
+	if not bar then return end
+	local unit = ResolveUnit(entry)
+	local customPath = DUnitFrames:GetCustomBarTexturePath()
+	DUnitFrames:WithLock(bar, "statusBar", function()
+		if not entry.isModern then
+			ApplyLegacyStatusBar(bar, entry, unit, customPath)
+		elseif entry.isHealth then
+			ApplyModernHealthBar(bar, entry, unit, customPath)
+		else
+			ApplyModernManaBar(bar, entry, unit, customPath, restoreDefault)
+		end
+	end)
+end
+
+function DUnitFrames:RegisterStatusBar(bar, opts)
+	if not bar then return end
+	local st = DUnitFrames:GetState(bar)
+	if st.barEntry then
+		for k, v in pairs(opts) do
+			st.barEntry[k] = v
+		end
+		DUnitFrames:ApplyStatusBarEntry(st.barEntry)
+		return
+	end
+	local entry = {
+		["bar"] = bar,
+		["unit"] = opts.unit,
+		["getUnit"] = opts.getUnit,
+		["isHealth"] = opts.isHealth == true,
+		["isModern"] = opts.isModern == true,
+		["mask"] = opts.mask,
+		["defaultAtlas"] = opts.defaultAtlas,
+		["statusAtlas"] = opts.statusAtlas,
+		["getDefaultAtlas"] = opts.getDefaultAtlas,
+		["getStatusAtlas"] = opts.getStatusAtlas
+	}
+	st.barEntry = entry
+	tinsert(statusBarRegistry, entry)
+	DUnitFrames:SafeHook(bar, "SetStatusBarTexture", function() DUnitFrames:ApplyStatusBarEntry(entry) end)
+	if entry.isHealth then
+		DUnitFrames:SafeHook(bar, "SetStatusBarColor", function(sel, oR, oG, oB)
+			DUnitFrames:WithLock(sel, "statusBar", function()
+				local unit = ResolveUnit(entry)
+				local r, g, b = DUnitFrames:GetBarColor(unit, sel)
+				if r and g and b then
+					sel:SetStatusBarColor(r, g, b)
+				elseif entry.isModern and not DUnitFrames:GetCustomBarTexturePath() then
+					sel:SetStatusBarColor(1, 1, 1)
+				elseif DUnitFrames:CanAccessValues(oR, oG, oB) and oR and oG and oB then
+					sel:SetStatusBarColor(oR, oG, oB)
+				end
+			end)
+		end)
+	end
+	DUnitFrames:ApplyStatusBarEntry(entry)
+end
+
+function DUnitFrames:HookStatusBarText(fontString, getValues, bar)
+	if not fontString then return end
+	local st = DUnitFrames:GetState(fontString)
+	if st.statusTextEntry then
+		st.statusTextEntry.getValues = getValues
+		st.statusTextEntry.bar = bar
+		return
+	end
+	local entry = {
+		["fontString"] = fontString,
+		["getValues"] = getValues,
+		["bar"] = bar
+	}
+	st.statusTextEntry = entry
+	tinsert(statusTextRegistry, entry)
+	DUnitFrames:SafeHook(fontString, "SetText", function(sel, text)
+		DUnitFrames:WithLock(sel, "setText", function()
+			DUnitFrames:SetFont(sel)
+			local cur, max = entry.getValues()
+			local newText = DUnitFrames:ModifyText(text, cur, max)
+			if DUnitFrames:CanAccessValues(text, newText) and newText ~= text then sel:SetText(newText) end
+		end)
+	end)
+	DUnitFrames:SetFont(fontString)
+	local existing = fontString:GetText()
+	if DUnitFrames:CanAccessValue(existing) and existing and existing ~= "" then fontString:SetText(existing) end
+end
+
+function DUnitFrames:HookManaTextVisibility(fontString)
+	if not fontString then return end
+	DUnitFrames:SafeHook(fontString, "Show", function(sel)
+		if not DUnitFrames:IsModernUnitFrames() and DUnitFrames:HPHeight() >= 32 then sel:Hide() end
+	end)
+end
+
+function DUnitFrames:LayoutBarTexts(leftText, rightText, centerText, bar, isHealth, rightInset)
+	if not bar then return end
+	local insetR = rightInset or -2
+	local insideHealth = isHealth and DUnitFrames:GetConfig("namemode", "Over Portrait") == "Inside Health"
+	if leftText then
+		leftText:ClearAllPoints()
+		if insideHealth then
+			leftText:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 2, 2)
+		else
+			leftText:SetPoint("LEFT", bar, "LEFT", 2, 0)
+		end
+	end
+	if rightText then
+		rightText:ClearAllPoints()
+		if insideHealth then
+			rightText:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", insetR, 2)
+		else
+			rightText:SetPoint("RIGHT", bar, "RIGHT", insetR, 0)
+		end
+	end
+	if centerText then
+		centerText:ClearAllPoints()
+		if insideHealth then
+			centerText:SetPoint("BOTTOM", bar, "BOTTOM", 0, 2)
+		else
+			centerText:SetPoint("CENTER", bar, "CENTER", 0, 0)
+		end
+	end
+end
+
+function DUnitFrames:PositionNameEntry(entry)
+	local nameFS = entry.nameFS
+	if not nameFS then return end
+	local mode = DUnitFrames:GetConfig("namemode", "Over Portrait")
+	DUnitFrames:SetFont(nameFS, DUnitFrames:GetConfig("namesize", 10))
+	if mode == "Hide" then
+		nameFS:SetAlpha(0)
+		return
+	end
+	nameFS:SetAlpha(1)
+	nameFS:ClearAllPoints()
+	if mode == "Over Portrait" and entry.portrait then
+		nameFS:SetPoint("BOTTOM", entry.portrait, "TOP", 0, entry.overPortraitY or 12)
+	elseif mode == "Over Health" then
+		local buffsOnTop = entry.owner and entry.owner.buffsOnTop
+		if buffsOnTop and entry.manaBar then
+			nameFS:SetPoint("TOP", entry.manaBar, "BOTTOM", 0, -4)
+		elseif entry.healthAnchor then
+			nameFS:SetPoint("BOTTOM", entry.healthAnchor, "TOP", 0, entry.overHealthY or 6)
+		elseif entry.healthBar then
+			nameFS:SetPoint("BOTTOM", entry.healthBar, "TOP", 0, entry.overHealthY or 6)
+		end
+	elseif mode == "Inside Health" and entry.healthBar then
+		nameFS:SetPoint("TOP", entry.healthBar, "TOP", 0, -1)
+	elseif entry.portrait then
+		nameFS:SetPoint("BOTTOM", entry.portrait, "TOP", 0, entry.overPortraitY or 12)
+	end
+end
+
+function DUnitFrames:RegisterNameText(nameFS, opts)
+	if not nameFS then return end
+	local st = DUnitFrames:GetState(nameFS)
+	if st.nameEntry then
+		for k, v in pairs(opts) do
+			st.nameEntry[k] = v
+		end
+		DUnitFrames:PositionNameEntry(st.nameEntry)
+		return
+	end
+	local entry = {
+		["nameFS"] = nameFS,
+		["owner"] = opts.owner,
+		["portrait"] = opts.portrait,
+		["healthBar"] = opts.healthBar,
+		["healthAnchor"] = opts.healthAnchor,
+		["manaBar"] = opts.manaBar,
+		["overPortraitY"] = opts.overPortraitY,
+		["overHealthY"] = opts.overHealthY
+	}
+	st.nameEntry = entry
+	tinsert(nameRegistry, entry)
+	DUnitFrames:SafeHook(nameFS, "SetText", function(sel)
+		DUnitFrames:WithLock(sel, "setName", function()
+			DUnitFrames:SetFont(sel, DUnitFrames:GetConfig("namesize", 10))
+			if DUnitFrames:GetConfig("namemode", "Over Portrait") == "Hide" then
+				sel:SetAlpha(0)
+			else
+				sel:SetAlpha(1)
+			end
+		end)
+	end)
+	DUnitFrames:PositionNameEntry(entry)
+end
+
+function DUnitFrames:UpdateBorderColors()
+	for i = 1, #borderRegistry do
+		DUnitFrames:ApplyBorderEntry(borderRegistry[i])
+	end
+	DUnitFrames:UpdateAllThreat()
+end
+
+function DUnitFrames:UpdateBarColors()
+	for i = 1, #statusBarRegistry do
+		if statusBarRegistry[i].isHealth then DUnitFrames:ApplyStatusBarEntry(statusBarRegistry[i]) end
+	end
+end
+
+function DUnitFrames:UpdateBarTextures()
+	for i = 1, #statusBarRegistry do
+		DUnitFrames:ApplyStatusBarEntry(statusBarRegistry[i], true)
+	end
+	if DUnitFrames.UpdateAlternateManaBar then DUnitFrames:UpdateAlternateManaBar() end
+end
+
+function DUnitFrames:UpdateStatusBarTexts()
+	local refreshedBars = {}
+	for i = 1, #statusTextRegistry do
+		local entry = statusTextRegistry[i]
+		local bar = entry.bar
+		if bar and not refreshedBars[bar] then
+			refreshedBars[bar] = true
+			if bar.UpdateTextString then
+				bar:UpdateTextString()
+			elseif TextStatusBar_UpdateTextString then
+				TextStatusBar_UpdateTextString(bar)
+			end
+		elseif not bar and entry.fontString then
+			local txt = entry.fontString:GetText()
+			if DUnitFrames:CanAccessValue(txt) and txt then entry.fontString:SetText(txt) end
+		end
+	end
+	if DUnitFrames.UpdateAlternateManaBar then DUnitFrames:UpdateAlternateManaBar() end
+	if DUnitFrames.UpdateLegacyPartyTexts then DUnitFrames:UpdateLegacyPartyTexts() end
+end
+
+function DUnitFrames:UpdateNames()
+	for i = 1, #nameRegistry do
+		DUnitFrames:PositionNameEntry(nameRegistry[i])
+	end
+	if DUnitFrames.UpdatePlayerFrameLayout then DUnitFrames:UpdatePlayerFrameLayout() end
+	for i = 1, #targetControllers do
+		targetControllers[i]:UpdateLayout()
+	end
+	DUnitFrames:UpdateAllThreat()
+end
+
+function DUnitFrames:UpdateAllThreat()
+	for i = 1, #targetControllers do
+		targetControllers[i]:UpdateThreat()
+	end
+end
+
+function DUnitFrames:UpdatePortraits()
+	if not UnitFramePortrait_Update then return end
+	if PlayerFrame then UnitFramePortrait_Update(PlayerFrame) end
+	if TargetFrame and UnitExists("target") then UnitFramePortrait_Update(TargetFrame) end
+	if FocusFrame and UnitExists("focus") then UnitFramePortrait_Update(FocusFrame) end
+	if DUnitFrames:IsModernPartyFrame() then
+		for memberFrame in PartyFrame.PartyMemberFramePool:EnumerateActive() do
+			if memberFrame.unit and UnitExists(memberFrame.unit) then UnitFramePortrait_Update(memberFrame) end
+		end
+	else
+		for id = 1, 4 do
+			local pf = _G["PartyMemberFrame" .. id]
+			if pf and UnitExists("party" .. id) then UnitFramePortrait_Update(pf) end
+		end
+	end
+	for i = 1, #targetControllers do
+		targetControllers[i]:RequestSpecInspect()
+	end
+end
+
+function DUnitFrames:UpdateAllUnitFrames()
+	if DUnitFrames.UpdatePlayerFrame then DUnitFrames:UpdatePlayerFrame() end
+	if DUnitFrames.UpdateTargetFrame then DUnitFrames:UpdateTargetFrame() end
+	if DUnitFrames.UpdateTargetTexture then DUnitFrames:UpdateTargetTexture() end
+	if DUnitFrames.UpdateFocusFrame then DUnitFrames:UpdateFocusFrame() end
+	if DUnitFrames.UpdateFocusTexture then DUnitFrames:UpdateFocusTexture() end
+	if DUnitFrames.UpdatePartyMemberFrames then DUnitFrames:UpdatePartyMemberFrames() end
+	if DUnitFrames.UpdatePartyTextures then DUnitFrames:UpdatePartyTextures() end
+end
+
+local inspectFrame = nil
+local inspectPendingUnit = nil
+local inspectControllers = {}
+
+local function EnsureInspectFrame()
+	if inspectFrame or not CanInspect or not GetInspectSpecialization or not GetSpecializationInfoByID then return end
+	inspectFrame = CreateFrame("Frame")
+	inspectFrame:SetScript("OnEvent", function(sel, _, guid)
+		sel:UnregisterEvent("INSPECT_READY")
+		local unit = inspectPendingUnit
+		inspectPendingUnit = nil
+		if not unit or not DUnitFrames:GetConfig("showspecs", true) or InCombatLockdown() then
+			if ClearInspectPlayer then ClearInspectPlayer() end
+			return
+		end
+		local unitGuid = UnitGUID(unit)
+		if DUnitFrames:CanAccessValues(guid, unitGuid) and guid and unitGuid and guid ~= unitGuid then
+			if ClearInspectPlayer then ClearInspectPlayer() end
+			return
+		end
+		local specID = GetInspectSpecialization(unit)
+		if ClearInspectPlayer then ClearInspectPlayer() end
+		if not DUnitFrames:CanAccessValue(specID) or not specID or specID <= 0 then return end
+		local id, _, _, icon = GetSpecializationInfoByID(specID)
+		local ctrl = inspectControllers[unit]
+		if id ~= nil and icon and ctrl and ctrl.portrait then
+			ctrl.portrait:SetTexture(icon)
+			ctrl.portrait:SetTexCoord(0, 1, 0, 1)
+			portraitCustomMap[ctrl.portrait] = true
+		end
+	end)
+end
+
+local function RequestUnitSpecInspect(unit)
+	if not CanInspect or not GetInspectSpecialization or not GetSpecializationInfoByID then return end
+	if not DUnitFrames:GetConfig("showspecs", true) or InCombatLockdown() then return end
+	if not UnitExists(unit) or not IsSafePlayer(unit) then return end
+	if not CanInspect(unit) or not CheckInteractDistance(unit, 1) then return end
+	EnsureInspectFrame()
+	if not inspectFrame then return end
+	inspectPendingUnit = unit
+	inspectFrame:RegisterEvent("INSPECT_READY")
+	NotifyInspect(unit)
+end
+
+local function GetClassificationTexture(unit)
+	local class = UnitClassification(unit)
+	if DUnitFrames:CanAccessValue(class) then
+		if class == "worldboss" or class == "elite" then
+			return MEDIA_PATH .. "UI-TargetingFrame-Elite", class
+		elseif class == "rareelite" then
+			return MEDIA_PATH .. "UI-TargetingFrame-Rare-Elite", class
+		elseif class == "rare" then
+			return MEDIA_PATH .. "UI-TargetingFrame-Rare", class
+		end
+	end
+	return MEDIA_PATH .. "UI-TargetingFrame", class
+end
+
+local function FindThreatBorder(threatFrame)
+	if not threatFrame then return nil end
+	local regions = {threatFrame:GetRegions()}
+	for i = 1, #regions do
+		local r = regions[i]
+		if r and r.GetObjectType and r:GetObjectType() == "Texture" and r ~= threatFrame.bg then return r end
+	end
+	return select(3, threatFrame:GetRegions())
+end
+
+function DUnitFrames:SetupTargetLikeFrame(cfg)
+	local frame = cfg.frame
+	if not frame then return nil end
+	local unit = cfg.unit
+	local totUnit = cfg.totUnit
+	local isModern = DUnitFrames:IsModernTargetFrame(frame)
+	local ctrl = {
+		["frame"] = frame,
+		["unit"] = unit,
+		["isModern"] = isModern
+	}
+	tinsert(targetControllers, ctrl)
+	inspectControllers[unit] = ctrl
+
+	local healthBar
+	local healthContainer
+	local manaBar
+	local nameFS
+	local portrait
+	local deadText
+	local unconsciousText
+	local threatFrame
+	local threatBorder
+	local customThreatText
+	local borderTextures = {}
+	local totBorderTex
+	local healthTexts = {}
+	local manaTexts = {}
+	local legacyTexFrame
+	local legacyFlash
+	local legacyBg
+	local legacyNameBg
+
+	if isModern then
+		local container = frame.TargetFrameContainer
+		local main = frame.TargetFrameContent.TargetFrameContentMain
+		local contextual = frame.TargetFrameContent.TargetFrameContentContextual
+		healthContainer = main.HealthBarsContainer
+		healthBar = healthContainer and healthContainer.HealthBar
+		manaBar = main.ManaBar
+		nameFS = main.Name
+		portrait = container and container.Portrait
+		deadText = healthContainer and healthContainer.DeadText
+		unconsciousText = healthContainer and healthContainer.UnconsciousText
+		threatFrame = contextual and contextual.NumericalThreat
+		if container and container.FrameTexture then tinsert(borderTextures, container.FrameTexture) end
+		if container and container.BossPortraitFrameTexture then tinsert(borderTextures, container.BossPortraitFrameTexture) end
+		if main and main.LevelBackgroundCircle then tinsert(borderTextures, main.LevelBackgroundCircle) end
+		local totFrame = frame.totFrame or _G[cfg.totFrameName]
+		totBorderTex = totFrame and totFrame.FrameTexture
+		if healthContainer then
+			healthTexts.left = healthContainer.LeftText
+			healthTexts.right = healthContainer.RightText
+			healthTexts.center = healthContainer.HealthBarText
+		end
+		if manaBar then
+			manaTexts.left = manaBar.LeftText
+			manaTexts.right = manaBar.RightText
+			manaTexts.center = manaBar.ManaBarText
+		end
+	else
+		healthBar = _G[cfg.prefix .. "HealthBar"]
+		manaBar = _G[cfg.prefix .. "ManaBar"]
+		legacyTexFrame = _G[cfg.prefix .. "TextureFrame"]
+		nameFS = _G[cfg.prefix .. "TextureFrameName"]
+		portrait = _G[cfg.prefix .. "Portrait"]
+		deadText = _G[cfg.prefix .. "TextureFrameDeadText"]
+		threatFrame = _G[cfg.prefix .. "NumericalThreat"]
+		legacyFlash = _G[cfg.prefix .. "Flash"]
+		legacyBg = _G[cfg.prefix .. "Background"]
+		legacyNameBg = _G[cfg.prefix .. "NameBackground"]
+		local mainBorder = _G[cfg.prefix .. "TextureFrameTexture"]
+		if mainBorder then tinsert(borderTextures, mainBorder) end
+		totBorderTex = _G[cfg.totFrameName .. "TextureFrameTexture"]
 	end
 
-	if UnitIsPlayer(self.unit) then
-		local t = CLASS_ICON_TCOORDS[select(2, UnitClass(self.unit))]
-		if t then
-			if self.unit == "player" then
-				if DUnitFrames:GetConfig("portraitmodeself") ~= "Default" then
-					if DUnitFrames:GetConfig("portraitmodeself") ~= "Old" then
-						self.portrait:SetTexture("Interface\\Addons\\DUnitFrames\\media\\UI-CLASSES-CIRCLES-" .. DUnitFrames:GetConfig("portraitmodeself", "New"))
-						self.portrait:SetTexCoord(unpack(t))
-					elseif DUnitFrames:GetConfig("portraitmodeself") == "Old" then
-						self.portrait:SetTexture("Interface\\Addons\\DUnitFrames\\media\\UI-CLASSES-CIRCLES-OLD")
-						self.portrait:SetTexCoord(unpack(t))
-					else
-						self.portrait:SetTexCoord(0, 1, 0, 1)
-					end
-				else
-					self.portrait:SetTexCoord(0, 1, 0, 1)
-				end
+	ctrl.portrait = portrait
+	ctrl.healthBar = healthBar
+	ctrl.manaBar = manaBar
+	threatBorder = FindThreatBorder(threatFrame)
+
+	local function GetHealthValues()
+		return UnitHealth(unit), UnitHealthMax(unit)
+	end
+
+	local function GetPowerValues()
+		return UnitPower(unit), UnitPowerMax(unit)
+	end
+
+	local function HookLegacyBarTextSet(lText, rText, cText, mL, mR, mC)
+		if lText then DUnitFrames:HookStatusBarText(lText, GetHealthValues, healthBar) end
+		if rText then DUnitFrames:HookStatusBarText(rText, GetHealthValues, healthBar) end
+		if cText then DUnitFrames:HookStatusBarText(cText, GetHealthValues, healthBar) end
+		if mL then
+			DUnitFrames:HookStatusBarText(mL, GetPowerValues, manaBar)
+			DUnitFrames:HookManaTextVisibility(mL)
+		end
+		if mR then
+			DUnitFrames:HookStatusBarText(mR, GetPowerValues, manaBar)
+			DUnitFrames:HookManaTextVisibility(mR)
+		end
+		if mC then
+			DUnitFrames:HookStatusBarText(mC, GetPowerValues, manaBar)
+			DUnitFrames:HookManaTextVisibility(mC)
+		end
+	end
+
+	local function ResolveLegacyTextSets()
+		local directL = _G[cfg.prefix .. "HealthBarTextLeft"]
+		local directR = _G[cfg.prefix .. "HealthBarTextRight"]
+		local directC = _G[cfg.prefix .. "HealthBarText"]
+		local directML = _G[cfg.prefix .. "ManaBarTextLeft"]
+		local directMR = _G[cfg.prefix .. "ManaBarTextRight"]
+		local directMC = _G[cfg.prefix .. "ManaBarText"]
+		local texL = _G[cfg.prefix .. "TextureFrameHealthBarTextLeft"] or (legacyTexFrame and legacyTexFrame.HealthBarTextLeft)
+		local texR = _G[cfg.prefix .. "TextureFrameHealthBarTextRight"] or (legacyTexFrame and legacyTexFrame.HealthBarTextRight)
+		local texC = _G[cfg.prefix .. "TextureFrameHealthBarText"] or (legacyTexFrame and legacyTexFrame.HealthBarText)
+		local texML = _G[cfg.prefix .. "TextureFrameManaBarTextLeft"] or (legacyTexFrame and legacyTexFrame.ManaBarTextLeft)
+		local texMR = _G[cfg.prefix .. "TextureFrameManaBarTextRight"] or (legacyTexFrame and legacyTexFrame.ManaBarTextRight)
+		local texMC = _G[cfg.prefix .. "TextureFrameManaBarText"] or (legacyTexFrame and legacyTexFrame.ManaBarText)
+		if directL or directR or directC then HookLegacyBarTextSet(directL, directR, directC, directML, directMR, directMC) end
+		if texL or texR or texC then HookLegacyBarTextSet(texL, texR, texC, texML, texMR, texMC) end
+		if directL then
+			healthTexts.left, healthTexts.right, healthTexts.center = directL, directR, directC
+			manaTexts.left, manaTexts.right, manaTexts.center = directML, directMR, directMC
+		elseif texL then
+			healthTexts.left, healthTexts.right, healthTexts.center = texL, texR, texC
+			manaTexts.left, manaTexts.right, manaTexts.center = texML, texMR, texMC
+		end
+	end
+
+	if healthBar then
+		DUnitFrames:RegisterStatusBar(healthBar, {
+			["unit"] = unit,
+			["isHealth"] = true,
+			["isModern"] = isModern,
+			["mask"] = healthContainer and healthContainer.HealthBarMask,
+			["getDefaultAtlas"] = function()
+				local class = UnitClassification(unit)
+				if DUnitFrames:CanAccessValue(class) and class == "minus" and not DUnitFrames:IsForever() then return "UI-HUD-UnitFrame-Target-MinusMob-PortraitOn-Bar-Health" end
+				return "UI-HUD-UnitFrame-Target-PortraitOn-Bar-Health"
+			end,
+			["statusAtlas"] = "UI-HUD-UnitFrame-Target-PortraitOn-Bar-Health-Status"
+		})
+	end
+
+	if manaBar then
+		DUnitFrames:RegisterStatusBar(manaBar, {
+			["unit"] = unit,
+			["isHealth"] = false,
+			["isModern"] = isModern,
+			["mask"] = manaBar.ManaBarMask,
+			["defaultAtlas"] = "UI-HUD-UnitFrame-Target-PortraitOn-Bar-Mana"
+		})
+	end
+
+	for i = 1, #borderTextures do
+		DUnitFrames:RegisterBorderTexture(borderTextures[i], unit, isModern)
+	end
+
+	if totBorderTex then DUnitFrames:RegisterBorderTexture(totBorderTex, totUnit, isModern) end
+
+	if isModern then
+		if healthTexts.left then DUnitFrames:HookStatusBarText(healthTexts.left, GetHealthValues, healthBar) end
+		if healthTexts.right then DUnitFrames:HookStatusBarText(healthTexts.right, GetHealthValues, healthBar) end
+		if healthTexts.center then DUnitFrames:HookStatusBarText(healthTexts.center, GetHealthValues, healthBar) end
+		if manaTexts.left then DUnitFrames:HookStatusBarText(manaTexts.left, GetPowerValues, manaBar) end
+		if manaTexts.right then DUnitFrames:HookStatusBarText(manaTexts.right, GetPowerValues, manaBar) end
+		if manaTexts.center then DUnitFrames:HookStatusBarText(manaTexts.center, GetPowerValues, manaBar) end
+	else
+		ResolveLegacyTextSets()
+		C_Timer.After(3, function()
+			ResolveLegacyTextSets()
+			ctrl:UpdateLayout()
+		end)
+	end
+
+	if nameFS then
+		DUnitFrames:RegisterNameText(nameFS, {
+			["owner"] = frame,
+			["portrait"] = portrait,
+			["healthBar"] = healthBar,
+			["healthAnchor"] = healthContainer or healthBar,
+			["manaBar"] = manaBar,
+			["overPortraitY"] = 12,
+			["overHealthY"] = isModern and 4 or 6
+		})
+	end
+
+	function ctrl:UpdateLayout()
+		local insideHealth = DUnitFrames:GetConfig("namemode", "Over Portrait") == "Inside Health"
+		if deadText and healthBar then
+			deadText:ClearAllPoints()
+			deadText:SetPoint(insideHealth and "BOTTOM" or "CENTER", healthBar, insideHealth and "BOTTOM" or "CENTER", 0, 0)
+		end
+		if unconsciousText and healthBar then
+			unconsciousText:ClearAllPoints()
+			unconsciousText:SetPoint(insideHealth and "BOTTOM" or "CENTER", healthBar, insideHealth and "BOTTOM" or "CENTER", 0, 0)
+		end
+		if not isModern then
+			if healthBar then DUnitFrames:LayoutBarTexts(healthTexts.left, healthTexts.right, healthTexts.center, healthBar, true, cfg.rightInset or -3) end
+			if manaBar then DUnitFrames:LayoutBarTexts(manaTexts.left, manaTexts.right, manaTexts.center, manaBar, false, cfg.rightInset or -3) end
+		elseif healthBar then
+			DUnitFrames:LayoutBarTexts(healthTexts.left, healthTexts.right, healthTexts.center, healthBar, true, -5)
+		end
+		if nameFS then
+			local st = DUnitFrames:GetState(nameFS)
+			if st.nameEntry then DUnitFrames:PositionNameEntry(st.nameEntry) end
+		end
+	end
+
+	function ctrl:UpdateThreat()
+		if threatBorder and threatBorder:IsShown() then
+			local r, g, b, isDefault = DUnitFrames:GetBorderColor(unit, threatBorder)
+			if r and g and b and not isDefault then
+				threatBorder:SetVertexColor(r, g, b, 1)
 			else
-				if DUnitFrames:GetConfig("portraitmode") ~= "Default" then
-					if DUnitFrames:GetConfig("portraitmode") ~= "Old" then
-						self.portrait:SetTexture("Interface\\Addons\\DUnitFrames\\media\\UI-CLASSES-CIRCLES-" .. DUnitFrames:GetConfig("portraitmode", "New"))
-						self.portrait:SetTexCoord(unpack(t))
-					elseif DUnitFrames:GetConfig("portraitmode") == "Old" then
-						self.portrait:SetTexture("Interface\\Addons\\DUnitFrames\\media\\UI-CLASSES-CIRCLES-OLD")
-						self.portrait:SetTexCoord(unpack(t))
-					else
-						self.portrait:SetTexCoord(0, 1, 0, 1)
-					end
+				threatBorder:SetVertexColor(1, 0, 0, 1)
+			end
+			if customThreatText then customThreatText:SetText("") end
+			return
+		end
+		if not cfg.customThreat then return end
+		if not DUnitFrames:GetConfig("showthreat", true) or not UnitExists(unit) then
+			if customThreatText then customThreatText:SetText("") end
+			return
+		end
+		local _, _, threatpct = UnitDetailedThreatSituation("player", unit)
+		if not DUnitFrames:CanAccessValue(threatpct) or threatpct == nil or threatpct <= 0 then
+			if customThreatText then customThreatText:SetText("") end
+			return
+		end
+		if not customThreatText and healthBar then customThreatText = frame:CreateFontString(nil, "ARTWORK") end
+		if not customThreatText then return end
+		DUnitFrames:SetFont(customThreatText, 12)
+		customThreatText:ClearAllPoints()
+		local yOff = DUnitFrames:GetConfig("namemode", "Over Portrait") == "Over Health" and 20 or 6
+		customThreatText:SetPoint("BOTTOM", healthContainer or healthBar, "TOP", 0, yOff)
+		customThreatText:SetText(string.format("%.0f%%", threatpct))
+	end
+
+	function ctrl:RequestSpecInspect()
+		RequestUnitSpecInspect(unit)
+	end
+
+	function ctrl:UpdateTexture()
+		if isModern then
+			for i = 1, #borderTextures do
+				local st = DUnitFrames:GetState(borderTextures[i])
+				if st.borderEntry then DUnitFrames:ApplyBorderEntry(st.borderEntry) end
+			end
+			if totBorderTex then
+				local st = DUnitFrames:GetState(totBorderTex)
+				if st.borderEntry then DUnitFrames:ApplyBorderEntry(st.borderEntry) end
+			end
+			if healthBar then
+				local st = DUnitFrames:GetState(healthBar)
+				if st.barEntry then DUnitFrames:ApplyStatusBarEntry(st.barEntry) end
+			end
+			if manaBar then
+				local st = DUnitFrames:GetState(manaBar)
+				if st.barEntry then DUnitFrames:ApplyStatusBarEntry(st.barEntry) end
+			end
+			ctrl:UpdateLayout()
+			ctrl:RequestSpecInspect()
+			return
+		end
+
+		local mainBorder = borderTextures[1]
+		if mainBorder then
+			local texPath, class = GetClassificationTexture(unit)
+			DUnitFrames:WithLock(mainBorder, "setTexture", function() mainBorder:SetTexture(texPath) end)
+			if class == "minus" and legacyFlash then legacyFlash:SetTexture("") end
+			local spacer = DUnitFrames:GetBorderSpacer(mainBorder)
+			if spacer == nil and legacyTexFrame then
+				spacer = legacyTexFrame:CreateTexture(nil, "ARTWORK")
+				spacer:SetDrawLayer("ARTWORK", 7)
+				DUnitFrames:SetBorderSpacer(mainBorder, spacer)
+			end
+			if spacer then
+				spacer:SetSize(128, 16)
+				spacer:ClearAllPoints()
+				if DUnitFrames:IsClassicOffset() then
+					spacer:SetPoint("LEFT", mainBorder, "LEFT", 2, (cfg.classicSpacerY or 22) - DUnitFrames:HPHeight())
 				else
-					self.portrait:SetTexCoord(0, 1, 0, 1)
+					spacer:SetPoint("LEFT", mainBorder, "LEFT", cfg.retailSpacerX or 4, 21 - DUnitFrames:HPHeight())
+				end
+				spacer:SetTexture(MEDIA_PATH .. "UI-TargetingFrame_Spacer")
+				if DUnitFrames:HPHeight() >= 32 then
+					spacer:Hide()
+				else
+					spacer:Show()
 				end
 			end
-		else
-			self.portrait:SetTexCoord(0, 1, 0, 1)
+			local st = DUnitFrames:GetState(mainBorder)
+			if st.borderEntry then DUnitFrames:ApplyBorderEntry(st.borderEntry) end
+		end
+		ctrl:UpdateLayout()
+		ctrl:RequestSpecInspect()
+	end
+
+	function ctrl:UpdateBars()
+		if isModern then
+			ctrl:UpdateTexture()
+			return
+		end
+		local hpH = DUnitFrames:HPHeight()
+		local manaH = math.max(1, 38 - hpH)
+		local isClassic = DUnitFrames:IsClassicOffset()
+		if healthBar then
+			DUnitFrames:WithLock(healthBar, "layout", function()
+				healthBar:SetHeight(hpH)
+				healthBar:ClearAllPoints()
+				if isClassic then
+					healthBar:SetPoint("TOPLEFT", 24, -27)
+				else
+					healthBar:SetPoint("TOPLEFT", 6, -24)
+				end
+			end)
+		end
+		if manaBar then
+			DUnitFrames:WithLock(manaBar, "layout", function()
+				manaBar:SetHeight(manaH)
+				manaBar:ClearAllPoints()
+				if isClassic then
+					manaBar:SetPoint("TOPLEFT", 24, -27 - hpH - 1)
+				else
+					manaBar:SetPoint("TOPLEFT", 6, -23 - hpH - 1)
+				end
+			end)
+		end
+	end
+
+	if isModern then
+		DUnitFrames:SafeHook(frame, "CheckClassification", function() ctrl:UpdateTexture() end)
+		DUnitFrames:SafeHook(frame, "UpdateHealthBarVisuals", function() ctrl:UpdateTexture() end)
+		DUnitFrames:SafeHook(frame, "CheckFaction", function() ctrl:UpdateTexture() end)
+		DUnitFrames:SafeHook(frame, "Update", function()
+			ctrl:UpdateTexture()
+			ctrl:UpdateThreat()
+		end)
+		DUnitFrames:SafeHook(frame, "AnchorAuraContainer", function() ctrl:UpdateLayout() end)
+		local totFrame = frame.totFrame or _G[cfg.totFrameName]
+		if totFrame then
+			DUnitFrames:SafeHook(totFrame, "Update", function()
+				if totBorderTex then
+					local st = DUnitFrames:GetState(totBorderTex)
+					if st.borderEntry then DUnitFrames:ApplyBorderEntry(st.borderEntry) end
+				end
+			end)
 		end
 	else
-		self.portrait:SetTexCoord(0, 1, 0, 1)
+		if healthBar then
+			DUnitFrames:SafeHook(healthBar, "SetHeight", function(sel)
+				DUnitFrames:WithLock(sel, "layout", function() sel:SetHeight(DUnitFrames:HPHeight()) end)
+			end)
+			DUnitFrames:SafeHook(healthBar, "SetSize", function(sel)
+				DUnitFrames:WithLock(sel, "layout", function() sel:SetHeight(DUnitFrames:HPHeight()) end)
+			end)
+			DUnitFrames:SafeHook(healthBar, "SetPoint", function(sel)
+				DUnitFrames:WithLock(sel, "layout", function()
+					if DUnitFrames:IsClassicOffset() then
+						sel:SetPoint("TOPLEFT", 24, -27)
+					else
+						sel:SetPoint("TOPLEFT", 6, -24)
+					end
+				end)
+			end)
+		end
+		if manaBar then
+			DUnitFrames:SafeHook(manaBar, "SetHeight", function(sel)
+				DUnitFrames:WithLock(sel, "layout", function() sel:SetHeight(math.max(1, 38 - DUnitFrames:HPHeight())) end)
+			end)
+			DUnitFrames:SafeHook(manaBar, "SetSize", function(sel)
+				DUnitFrames:WithLock(sel, "layout", function() sel:SetHeight(math.max(1, 38 - DUnitFrames:HPHeight())) end)
+			end)
+			DUnitFrames:SafeHook(manaBar, "SetPoint", function(sel)
+				DUnitFrames:WithLock(sel, "layout", function()
+					local hpH = DUnitFrames:HPHeight()
+					if DUnitFrames:IsClassicOffset() then
+						sel:SetPoint("TOPLEFT", 24, -27 - hpH - 1)
+					else
+						sel:SetPoint("TOPLEFT", 6, -23 - hpH - 1)
+					end
+				end)
+			end)
+		end
+		if legacyBg then
+			legacyBg:SetHeight(40)
+			legacyBg:ClearAllPoints()
+			if cfg.hideBackground then legacyBg:Hide() end
+			if DUnitFrames:IsClassicOffset() then
+				legacyBg:SetPoint("TOPLEFT", 24, -26)
+			else
+				legacyBg:SetPoint("TOPLEFT", 6, -24)
+			end
+		end
+		if legacyNameBg then DUnitFrames:SetFrameHidden(legacyNameBg, true) end
+		if borderTextures[1] then
+			DUnitFrames:SafeHook(borderTextures[1], "SetTexture", function(sel)
+				DUnitFrames:WithLock(sel, "setTexture", function() ctrl:UpdateTexture() end)
+			end)
+		end
 	end
 
-	if self.unit == "player" and ComboPointPlayerFrame and DUnitFrames:GetConfig("hidecombopoints", false) then ComboPointPlayerFrame:SetParent(DUFHIDDEN) end
-	self.dufsetportrai = false
-end)
+	local ev = CreateFrame("Frame")
+	ev:RegisterEvent(cfg.changeEvent)
+	ev:RegisterEvent("UNIT_THREAT_SITUATION_UPDATE")
+	ev:RegisterEvent("UNIT_THREAT_LIST_UPDATE")
+	ev:RegisterEvent("UNIT_FACTION")
+	ev:RegisterEvent("UNIT_CONNECTION")
+	ev:RegisterEvent("UNIT_TARGET")
+	ev:SetScript("OnEvent", function(_, event, eventUnit)
+		if event == cfg.changeEvent then
+			ctrl:UpdateTexture()
+			ctrl:UpdateThreat()
+		elseif event == "UNIT_THREAT_SITUATION_UPDATE" or event == "UNIT_THREAT_LIST_UPDATE" then
+			ctrl:UpdateThreat()
+		elseif event == "UNIT_FACTION" or event == "UNIT_CONNECTION" then
+			if eventUnit == unit then ctrl:UpdateTexture() end
+		elseif event == "UNIT_TARGET" then
+			if eventUnit == unit and totBorderTex then
+				local st = DUnitFrames:GetState(totBorderTex)
+				if st.borderEntry then DUnitFrames:ApplyBorderEntry(st.borderEntry) end
+			end
+		end
+	end)
 
-function DUnitFrames:Clamp(va, mi, ma)
-	if va < mi then
-		va = mi
-	elseif va > ma then
-		va = ma
-	end
-	return va
+	ctrl:UpdateBars()
+	ctrl:UpdateTexture()
+	ctrl:UpdateThreat()
+	return ctrl
 end
 
-local f = CreateFrame("Frame")
-PlayerFrame.a = 0
-function f.Think()
-	if DUnitFrames:GetConfig("hidewhenfull", false) then
-		local powernotfull = false
-		local manacur = UnitPower("PLAYER", Enum.PowerType.Mana)
-		local manamax = UnitPowerMax("PLAYER", Enum.PowerType.Mana)
-		if manacur and manacur < manamax then powernotfull = true end
-		local energiecur = UnitPower("PLAYER", Enum.PowerType.Energy)
-		local energiemax = UnitPowerMax("PLAYER", Enum.PowerType.Energy)
-		if energiecur and energiecur < energiemax then powernotfull = true end
-		if not powernotfull and UnitHealth("PLAYER") >= UnitHealthMax("PLAYER") and not UnitExists("TARGET") and not PlayerFrame:IsMouseOver() then
-			PlayerFrame.duf_alpha = PlayerFrame.duf_alpha - 0.05
-		else
-			PlayerFrame.duf_alpha = PlayerFrame.duf_alpha + 0.05
+if TargetFrame_UpdateAuras then
+	hooksecurefunc("TargetFrame_UpdateAuras", function(f)
+		for i = 1, #targetControllers do
+			if targetControllers[i].frame == f then targetControllers[i]:UpdateLayout() end
 		end
+	end)
+end
 
-		PlayerFrame.duf_alpha = DUnitFrames:Clamp(PlayerFrame.duf_alpha, 0, 1)
-		PlayerFrame.duf_alpha = DUnitFrames:Clamp(PlayerFrame.duf_alpha, 0, 1)
-		PlayerFrame:SetAlpha(PlayerFrame.duf_alpha)
+if UnitFrame_UpdateThreatIndicator then
+	hooksecurefunc("UnitFrame_UpdateThreatIndicator", function() DUnitFrames:UpdateAllThreat() end)
+end
+
+local function ApplyCustomClassPortrait(unit, portrait)
+	if not IsSafePlayer(unit) then return false end
+	local classEng = GetSafeClassEng(unit)
+	local coords = classEng and CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[classEng]
+	if not coords then return false end
+	local mode = unit == "player" and DUnitFrames:GetConfig("portraitmodeself", "Dark") or DUnitFrames:GetConfig("portraitmode", "Dark")
+	if not mode or mode == "Default" then return false end
+	if mode == "Old" then
+		portrait:SetTexture(MEDIA_PATH .. "UI-CLASSES-CIRCLES-OLD")
 	else
-		if PlayerFrame.duf_alpha ~= 1 then
-			PlayerFrame.duf_alpha = 1
-			PlayerFrame:SetAlpha(1)
-		end
+		portrait:SetTexture(MEDIA_PATH .. "UI-CLASSES-CIRCLES-" .. mode)
 	end
-
-	C_Timer.After(0.01, f.Think)
+	portrait:SetTexCoord(unpack(coords))
+	return true
 end
 
-f.Think()
+if UnitFramePortrait_Update then
+	hooksecurefunc("UnitFramePortrait_Update", function(self)
+		if not self or self.unit == nil or self.portrait == nil then return end
+		local frameName = DUnitFrames:GetName(self)
+		if frameName == "TargetFrameToT" or frameName == "FocusFrameToT" then return end
+		DUnitFrames:WithLock(self, "portrait", function()
+			local portrait = self.portrait
+			local hasMask = portrait.GetNumMaskTextures and (portrait:GetNumMaskTextures() or 0) > 0
+			if not hasMask and portraitMaskMap[portrait] == nil and self.CreateMaskTexture and portrait.AddMaskTexture then
+				local mask = self:CreateMaskTexture()
+				mask:SetAllPoints(portrait)
+				mask:SetTexture("Interface/CHARACTERFRAME/TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+				portrait:AddMaskTexture(mask)
+				portraitMaskMap[portrait] = mask
+			end
+
+			if ApplyCustomClassPortrait(self.unit, portrait) then
+				portraitCustomMap[portrait] = true
+			elseif portraitCustomMap[portrait] then
+				portraitCustomMap[portrait] = false
+				portrait:SetTexCoord(0, 1, 0, 1)
+			end
+
+			if self.unit == "player" and DUnitFrames.UpdateComboPointsVisibility then DUnitFrames:UpdateComboPointsVisibility() end
+		end)
+	end)
+end

@@ -1,39 +1,48 @@
--- By D4KiR
 local _, DUnitFrames = ...
+
 local ICON = DUnitFrames:GetAddonIcon()
 local DEFAULT_WIDTH = 520
 local DEFAULT_HEIGHT = 560
+local DEFAULT_FONT_SIZE = 12
+
 local dufset = nil
+local dufsetting = false
+local DUFLoaded = false
+local fontStrings = {}
+local fontStringSizes = setmetatable({}, {__mode = "k"})
+
 function DUnitFrames:GetFontFlags()
 	if DUnitFrames:GetConfig("outline", true) then return "THINOUTLINE" end
 	return ""
 end
 
-local DefaultFontSize = 12
-local fontStrings = {}
 function DUnitFrames:SetFont(fontString, fs)
-	fs = fs or DefaultFontSize
+	if not fontString then return end
+	fs = fs or fontStringSizes[fontString] or DEFAULT_FONT_SIZE
+	fontStringSizes[fontString] = fs
+	local flags = DUnitFrames:GetFontFlags()
 	local fontFamily, fontSize, fontFlags = fontString:GetFont()
-	if fontFamily ~= STANDARD_TEXT_FONT or fontSize ~= fs or fontFlags ~= DUnitFrames:GetFontFlags() then
-		fontString:SetFont(STANDARD_TEXT_FONT, fs, DUnitFrames:GetFontFlags())
+	if fontFamily ~= STANDARD_TEXT_FONT or fontSize ~= fs or fontFlags ~= flags then
+		fontString:SetFont(STANDARD_TEXT_FONT, fs, flags)
 		if DUnitFrames:GetConfig("outline", true) then
 			fontString:SetShadowOffset(0, 0)
 		else
 			fontString:SetShadowOffset(1, -1)
 		end
 	end
-
-	fontString:SetDrawLayer("ARTWORK", 7)
+	if fontString.SetDrawLayer then fontString:SetDrawLayer("ARTWORK", 7) end
 	if not tContains(fontStrings, fontString) then tinsert(fontStrings, fontString) end
 end
 
 function DUnitFrames:UpdateTexts()
-	for i, v in pairs(fontStrings) do
-		v:SetText(v:GetText())
+	for i = 1, #fontStrings do
+		local fs = fontStrings[i]
+		DUnitFrames:SetFont(fs, fontStringSizes[fs])
 	end
+	if DUnitFrames.UpdateNames then DUnitFrames:UpdateNames() end
+	if DUnitFrames.UpdateStatusBarTexts then DUnitFrames:UpdateStatusBarTexts() end
 end
 
-local DUFLoaded = false
 function DUnitFrames:GetConfig(key, value, pc)
 	if DUFLoaded and DUFTAB ~= nil and DUFTABPC ~= nil then
 		if pc then
@@ -59,7 +68,6 @@ function DUnitFrames:SetConfig(key, value, pc)
 		DUFTABPC[key] = value
 		return
 	end
-
 	if DUFTAB == nil then return end
 	DUFTAB[key] = value
 end
@@ -158,58 +166,10 @@ local function PortraitChoices()
 	return Choices("Dark", "Bright", "Dark-Grey", "DarkV2", "DarkV2Small", "Light", "MediumGrey", "Muted", "Old", "White", "New", "Default")
 end
 
-local function UpdatePortraits()
-	if PlayerFrame then UnitFramePortrait_Update(PlayerFrame) end
-	for id = 1, 4 do
-		if _G["PartyMemberFrame" .. id] then UnitFramePortrait_Update(_G["PartyMemberFrame" .. id]) end
-	end
-end
-
-local function UpdateHealthTextsRight()
-	if PlayerFrameHealthBarTextRight then PlayerFrameHealthBarTextRight:SetText(PlayerFrameHealthBarTextRight:GetText()) end
-	if TargetFrameHealthBarTextRight then TargetFrameHealthBarTextRight:SetText(TargetFrameHealthBarTextRight:GetText()) end
-	if FocusFrameTextureFrameHealthBarTextRight then FocusFrameTextureFrameHealthBarTextRight:SetText(FocusFrameTextureFrameHealthBarTextRight:GetText()) end
-end
-
-local function UpdateHealthTextsLeft()
-	if PlayerFrameHealthBarTextLeft then PlayerFrameHealthBarTextLeft:SetText(PlayerFrameHealthBarTextLeft:GetText()) end
-	if TargetFrameHealthBarTextLeft then TargetFrameHealthBarTextLeft:SetText(TargetFrameHealthBarTextLeft:GetText()) end
-	if FocusFrameTextureFrameHealthBarTextLeft then FocusFrameTextureFrameHealthBarTextLeft:SetText(FocusFrameTextureFrameHealthBarTextLeft:GetText()) end
-end
-
-local function UpdateNames()
-	if PlayerName then PlayerName:SetText(PlayerName:GetText()) end
-	if TargetFrameTextureFrameName then TargetFrameTextureFrameName:SetText(TargetFrameTextureFrameName:GetText()) end
-	if FocusFrameTextureFrameName then FocusFrameTextureFrameName:SetText(FocusFrameTextureFrameName:GetText()) end
-end
-
-local function UpdateFrameSizes()
-	DUnitFrames:UpdatePlayerFrame()
-	DUnitFrames:UpdateTargetFrame()
-	DUnitFrames:UpdateTargetTexture()
-	if DUnitFrames.UpdateFocusFrame then DUnitFrames:UpdateFocusFrame() end
-	if DUnitFrames.UpdateFocusTexture then DUnitFrames:UpdateFocusTexture() end
-	if DUnitFrames.UpdatePartyMemberFrames then DUnitFrames:UpdatePartyMemberFrames() end
-	for id = 1, 4 do
-		local func = _G["DUFUpdateParty" .. id .. "Texture"]
-		if func then func() end
-	end
-end
-
-local function UpdateBarTextures()
-	if PlayerFrameHealthBar then PlayerFrameHealthBar:SetStatusBarTexture("") end
-	if PlayerFrameManaBar then PlayerFrameManaBar:SetStatusBarTexture("") end
-	if TargetFrameHealthBar then TargetFrameHealthBar:SetStatusBarTexture("") end
-	if TargetFrameManaBar then TargetFrameManaBar:SetStatusBarTexture("") end
-	if FocusFrameHealthBar then FocusFrameHealthBar:SetStatusBarTexture("") end
-	if FocusFrameManaBar then FocusFrameManaBar:SetStatusBarTexture("") end
-end
-
 local function AddDiscordFooter()
 	local footer = dufset:AddFooter({
 		["height"] = 24
 	})
-
 	local discord = CreateFrame("EditBox", "DUFSettingsDiscord", footer, "InputBoxTemplate")
 	discord:SetSize(160, 24)
 	discord:SetPoint("RIGHT", footer, "RIGHT", 0, 0)
@@ -220,7 +180,6 @@ local function AddDiscordFooter()
 	label:SetText("Discord")
 end
 
-local dufsetting = false
 function DUnitFrames:InitSettings()
 	if dufsetting then return end
 	dufsetting = true
@@ -252,31 +211,50 @@ function DUnitFrames:InitSettings()
 	end)
 
 	AddCategory("PORTRAIT")
-	AddDropdown("portraitmodeself", "Dark", PortraitChoices(), UpdatePortraits)
-	AddDropdown("portraitmode", "Dark", PortraitChoices(), UpdatePortraits)
+	AddDropdown("portraitmodeself", "Dark", PortraitChoices(), function() DUnitFrames:UpdatePortraits() end)
+	AddDropdown("portraitmode", "Dark", PortraitChoices(), function() DUnitFrames:UpdatePortraits() end)
+
 	AddCategory("BARS")
 	AddDropdown("barmode", "Class+Status", Choices("Class+Status", "Class", "Status", "Default"), function() DUnitFrames:UpdateBarColors() end)
-	AddSlider("bartexture", 0, 0, 18, 1, UpdateBarTextures)
-	AddSlider("hpheight", 27, 12, 27, 1, UpdateFrameSizes)
-	AddCheckbox("alternatemanabar", true)
+	AddSlider("bartexture", 0, 0, 18, 1, function() DUnitFrames:UpdateBarTextures() end)
+	if not DUnitFrames:IsModernUnitFrames() then
+		AddSlider("hpheight", 27, 12, 27, 1, function() DUnitFrames:UpdateAllUnitFrames() end)
+	end
+	AddCheckbox("alternatemanabar", true, function()
+		if DUnitFrames.UpdateAlternateManaBar then DUnitFrames:UpdateAlternateManaBar() end
+	end)
+
 	AddCategory("BORDER")
 	AddDropdown("bordermode", "Class+Status", Choices("Class+Status", "Class", "Status", "Dark", "Black", "Default"), function() DUnitFrames:UpdateBorderColors() end)
+
 	AddCategory("TEXT")
 	AddCheckbox("outline", true, function() DUnitFrames:UpdateTexts() end)
 	AddCategory("NAME", 2)
-	AddDropdown("namemode", "Over Portrait", Choices("Over Portrait", "Over Health", "Inside Health", "Hide"), UpdateNames)
-	AddSlider("namesize", 10, 6, 20, 1, UpdateNames)
+	AddDropdown("namemode", "Over Portrait", Choices("Over Portrait", "Over Health", "Inside Health", "Hide"), function() DUnitFrames:UpdateNames() end)
+	AddSlider("namesize", 10, 6, 20, 1, function() DUnitFrames:UpdateNames() end)
 	AddCategory("VALUES", 2)
-	AddDropdown("numbermode", "X.X Dynamic", Choices("Default", "X Dynamic", "X.X Dynamic", "X.XX Dynamic", "X.XXX", "XK", "X.XK", "X.XXK"), UpdateHealthTextsRight)
-	AddDropdown("percentmode", "X.X%", Choices("Default", "X.X%", "X.XX%"), UpdateHealthTextsLeft)
+	AddDropdown("numbermode", "X.X Dynamic", Choices("Default", "X Dynamic", "X.X Dynamic", "X.XX Dynamic", "X.XXX", "XK", "X.XK", "X.XXK"), function() DUnitFrames:UpdateStatusBarTexts() end)
+	AddDropdown("percentmode", "X.X%", Choices("Default", "X.X%", "X.XX%"), function() DUnitFrames:UpdateStatusBarTexts() end)
+
 	AddCategory("PLAYERFRAME")
-	AddCheckbox("hidewhenfull", false)
-	if ComboPointPlayerFrame then AddCheckbox("hidecombopoints", false, UpdatePortraits) end
+	AddCheckbox("hidewhenfull", false, function()
+		if DUnitFrames.UpdateHideWhenFull then DUnitFrames:UpdateHideWhenFull() end
+	end)
+	if DUnitFrames.HasComboPointFrame and DUnitFrames:HasComboPointFrame() then
+		AddCheckbox("hidecombopoints", false, function()
+			if DUnitFrames.UpdateComboPointsVisibility then DUnitFrames:UpdateComboPointsVisibility() end
+		end)
+	end
+
 	AddCategory("TARGETFRAME")
-	AddCheckbox("showthreat", true)
-	if CanInspect and GetInspectSpecialization then AddCheckbox("showspecs", true) end
+	AddCheckbox("showthreat", true, function() DUnitFrames:UpdateAllThreat() end)
+	if CanInspect and GetInspectSpecialization and GetSpecializationInfoByID then
+		AddCheckbox("showspecs", true, function() DUnitFrames:UpdatePortraits() end)
+	end
+
 	AddDiscordFooter()
 	dufset:ResumeLayout()
+
 	DUnitFrames:CreateMinimapButton({
 		["name"] = "DUnitFrames",
 		["icon"] = ICON,
@@ -295,41 +273,33 @@ function DUnitFrames:InitSettings()
 	DUnitFrames:AddSlash("dunitframes", function() DUnitFrames:ToggleSettings() end)
 end
 
-local f = CreateFrame("Frame")
-f:RegisterEvent("PLAYER_ENTERING_WORLD")
+local loader = CreateFrame("Frame")
+loader:RegisterEvent("PLAYER_ENTERING_WORLD")
 local once = true
-function f:OnEvent(event, ...)
-	if event == "PLAYER_ENTERING_WORLD" and once then
-		once = false
-		DUFTAB = DUFTAB or {}
-		DUFTABPC = DUFTABPC or {}
-		DUnitFrames:SetAddonOutput()
-		DUnitFrames:SetVersion()
-		if DUFTAB["bartexture"] == nil then DUFTAB["bartexture"] = 0 end
-		DUFLoaded = true
-		if PlayerPortrait then UnitFramePortrait_Update(PlayerPortrait) end
-		if PlayerFrameTexture then PlayerFrameTexture:SetVertexColor(1, 1, 1) end
-		DUnitFrames:PlayerFrameSetup()
-		DUnitFrames:TargetFrameSetup()
-		if DUnitFrames.FocusFrameSetup then DUnitFrames:FocusFrameSetup() end
-		if DUnitFrames.PartyMemberFramesSetup then DUnitFrames:PartyMemberFramesSetup() end
-		if PlayerFrame then UnitFramePortrait_Update(PlayerFrame) end
-		for id = 1, 4 do
-			if _G["PartyMemberFrame" .. id] then UnitFramePortrait_Update(_G["PartyMemberFrame" .. id]) end
-		end
+loader:SetScript("OnEvent", function(_, event)
+	if event ~= "PLAYER_ENTERING_WORLD" or not once then return end
+	once = false
+	DUFTAB = DUFTAB or {}
+	DUFTABPC = DUFTABPC or {}
+	DUnitFrames:SetAddonOutput()
+	DUnitFrames:SetVersion()
+	if DUFTAB["bartexture"] == nil then DUFTAB["bartexture"] = 0 end
+	DUFLoaded = true
 
-		-- PlayerFrame
-		hooksecurefunc("PlayerFrame_ToPlayerArt", DUnitFrames.UpdatePlayerFrame)
-		-- TargetFrame
-		if TargetFrame_CheckClassification then
-			hooksecurefunc("TargetFrame_CheckClassification", function()
-				DUnitFrames:UpdateTargetTexture()
-				if DUnitFrames.UpdateFocusTexture then DUnitFrames:UpdateFocusTexture() end
-			end)
-		end
+	DUnitFrames:PlayerFrameSetup()
+	DUnitFrames:TargetFrameSetup()
+	if DUnitFrames.FocusFrameSetup then DUnitFrames:FocusFrameSetup() end
+	if DUnitFrames.PartyMemberFramesSetup then DUnitFrames:PartyMemberFramesSetup() end
+	DUnitFrames:UpdatePortraits()
 
-		DUnitFrames:InitSettings()
+	if PlayerFrame_ToPlayerArt then hooksecurefunc("PlayerFrame_ToPlayerArt", function() DUnitFrames:UpdatePlayerFrame() end) end
+	if PlayerFrame_ToVehicleArt then hooksecurefunc("PlayerFrame_ToVehicleArt", function() DUnitFrames:UpdatePlayerFrame() end) end
+	if TargetFrame_CheckClassification then
+		hooksecurefunc("TargetFrame_CheckClassification", function()
+			DUnitFrames:UpdateTargetTexture()
+			if DUnitFrames.UpdateFocusTexture then DUnitFrames:UpdateFocusTexture() end
+		end)
 	end
-end
 
-f:SetScript("OnEvent", f.OnEvent)
+	DUnitFrames:InitSettings()
+end)

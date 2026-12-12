@@ -1,514 +1,519 @@
 local _, DUnitFrames = ...
--- #PlayerFrame
-local borderTab = {}
-function DUnitFrames:GetBorderColor(unit, frame)
-	if frame and not tContains(borderTab, frame) then tinsert(borderTab, frame) end
-	local r = nil
-	local g = nil
-	local b = nil
-	if frame and frame.brcr == nil and frame.brcg == nil and frame.brcb == nil and frame.GetVertexColor then frame.brcr, frame.brcg, frame.brcb = frame:GetVertexColor() end
-	local mode = DUnitFrames:GetConfig("bordermode")
-	local _, PlayerClassEng, _ = UnitClass(unit)
-	if mode then
-		if mode == "Class+Status" then
-			if PlayerClassEng ~= nil and UnitIsPlayer(unit) then
-				r, g, b = DUnitFrames:GetClassColor(PlayerClassEng)
-			else
-				r, g, b = GameTooltip_UnitColor(unit)
-			end
-		elseif mode == "Class" then
-			if PlayerClassEng ~= nil and UnitIsPlayer(unit) then r, g, b = DUnitFrames:GetClassColor(PlayerClassEng) end
-		elseif mode == "Status" then
-			r, g, b = GameTooltip_UnitColor(unit)
-		elseif mode == "Dark" then
-			r = 0.1
-			g = 0.1
-			b = 0.1
-		elseif mode == "Black" then
-			r = 0
-			g = 0
-			b = 0
+
+local DEFAULT_LEGACY_BAR = "Interface\\TargetingFrame\\UI-StatusBar"
+local FADE_SPEED = 5
+
+local isModern = false
+local healthBar = nil
+local healthContainer = nil
+local manaBar = nil
+local portrait = nil
+local borderTextures = {}
+local healthTexts = {}
+local manaTexts = {}
+local altManaBar = nil
+local inVehicleEvent = false
+
+local fadeFrame = nil
+local currentAlpha = 1
+local targetAlpha = 1
+
+local function GetPlayerUnit()
+	return (PlayerFrame and PlayerFrame.unit) or "player"
+end
+
+local function IsPlayerInVehicle()
+	if GetPlayerUnit() == "vehicle" then return true end
+	if UnitInVehicle and UnitInVehicle("player") then return true end
+	return inVehicleEvent
+end
+
+local function GetComboPointFrames()
+	local frames = {}
+	if ComboPointPlayerFrame then tinsert(frames, {["frame"] = ComboPointPlayerFrame, ["useParent"] = true}) end
+	if RogueComboPointBarFrame then tinsert(frames, {["frame"] = RogueComboPointBarFrame, ["useParent"] = false}) end
+	if DruidComboPointBarFrame then tinsert(frames, {["frame"] = DruidComboPointBarFrame, ["useParent"] = false}) end
+	if ComboFrame then tinsert(frames, {["frame"] = ComboFrame, ["useParent"] = false}) end
+	return frames
+end
+
+function DUnitFrames:HasComboPointFrame()
+	return #GetComboPointFrames() > 0
+end
+
+function DUnitFrames:UpdateComboPointsVisibility()
+	local hide = DUnitFrames:GetConfig("hidecombopoints", false)
+	local list = GetComboPointFrames()
+	for i = 1, #list do
+		local item = list[i]
+		local f = item.frame
+		if item.useParent then
+			DUnitFrames:SetFrameHidden(f, hide)
 		else
-			r, g, b = frame.brcr, frame.brcg, frame.brcb
+			DUnitFrames:SafeHook(f, "SetAlpha", function(sel)
+				if DUnitFrames:GetConfig("hidecombopoints", false) then
+					DUnitFrames:WithLock(sel, "comboAlpha", function() sel:SetAlpha(0) end)
+				end
+			end)
+			DUnitFrames:WithLock(f, "comboAlpha", function() f:SetAlpha(hide and 0 or 1) end)
 		end
-	end
-	return r, g, b, mode == "Default"
-end
-
-local barTab = {}
-function DUnitFrames:GetBarColor(unit, frame)
-	if frame and not tContains(barTab, frame) then tinsert(barTab, frame) end
-	local r = nil
-	local g = nil
-	local b = nil
-	if frame and frame.bacr == nil and frame.bacg == nil and frame.bacb == nil then frame.bacr, frame.bacg, frame.bacb = frame:GetStatusBarColor() end
-	local mode = DUnitFrames:GetConfig("barmode")
-	--"Class+Status", "Class", "Status", "Default"
-	local _, PlayerClassEng, _ = UnitClass(unit)
-	if mode then
-		if mode == "Class+Status" then
-			if PlayerClassEng ~= nil and UnitIsPlayer(unit) then
-				r, g, b = DUnitFrames:GetClassColor(PlayerClassEng)
-			else
-				r, g, b = GameTooltip_UnitColor(unit)
-			end
-		elseif mode == "Class" then
-			if PlayerClassEng ~= nil and UnitIsPlayer(unit) then r, g, b = DUnitFrames:GetClassColor(PlayerClassEng) end
-		elseif mode == "Status" then
-			r, g, b = GameTooltip_UnitColor(unit)
-		end
-	end
-
-	if UnitPlayerControlled and UnitIsTapDenied and not UnitPlayerControlled(unit) and UnitIsTapDenied(unit) then return 0.75, 0.75, 0.75 end
-	if not UnitIsConnected(unit) then return 0.5, 0.5, 0.5 end
-	return r, g, b
-end
-
-function DUnitFrames:UpdateBorderColors()
-	for i, v in pairs(borderTab) do
-		if v.GetVertexColor then v:SetVertexColor(v:GetVertexColor()) end
 	end
 end
 
-function DUnitFrames:UpdateBarColors()
-	for i, v in pairs(barTab) do
-		if v.GetStatusBarColor then v:SetStatusBarColor(v:GetStatusBarColor()) end
-	end
+local function IsPlayerFrameHovered()
+	if PlayerFrame and PlayerFrame:IsMouseOver() then return true end
+	if healthBar and healthBar:IsMouseOver() then return true end
+	if manaBar and manaBar:IsMouseOver() then return true end
+	return false
 end
 
-local pff = CreateFrame("FRAME")
-pff:RegisterEvent("UNIT_ENTERING_VEHICLE")
-pff:RegisterEvent("UNIT_EXITED_VEHICLE")
-pff.currentEvent = "UNIT_EXITED_VEHICLE"
-pff:SetScript("OnEvent", function(event)
-	pff.currentEvent = event
-	C_Timer.After(0.3, function()
-		if pff.currentEvent == "UNIT_ENTERING_VEHICLE" then
-			PlayerFrameHealthBar:SetHeight(12)
-		else
-			PlayerFrameHealthBar:SetHeight(DUnitFrames:HPHeight())
-		end
-	end)
+local function ShouldHidePlayerFrame()
+	if not DUnitFrames:GetConfig("hidewhenfull", false) then return false end
+	if not PlayerFrame then return false end
+	if UnitAffectingCombat and UnitAffectingCombat("player") then return false end
+	if UnitExists("target") then return false end
+	if IsPlayerFrameHovered() then return false end
 
-	C_Timer.After(1, function()
-		if pff.currentEvent == "UNIT_ENTERING_VEHICLE" then
-			PlayerFrameHealthBar:SetHeight(12)
-		else
-			PlayerFrameHealthBar:SetHeight(DUnitFrames:HPHeight())
-		end
-	end)
+	local hp = UnitHealth("player")
+	local hpMax = UnitHealthMax("player")
+	if not DUnitFrames:CanAccessValues(hp, hpMax) or hp < hpMax then return false end
 
-	C_Timer.After(1, function()
-		if pff.currentEvent == "UNIT_ENTERING_VEHICLE" then
-			PlayerFrameHealthBar:SetHeight(12)
-		else
-			PlayerFrameHealthBar:SetHeight(DUnitFrames:HPHeight())
-		end
-	end)
-end)
+	local manaCur = UnitPower("player", Enum.PowerType.Mana)
+	local manaMax = UnitPowerMax("player", Enum.PowerType.Mana)
+	if not DUnitFrames:CanAccessValues(manaCur, manaMax) then return false end
+	if manaMax > 0 and manaCur < manaMax then return false end
+
+	local energyCur = UnitPower("player", Enum.PowerType.Energy)
+	local energyMax = UnitPowerMax("player", Enum.PowerType.Energy)
+	if not DUnitFrames:CanAccessValues(energyCur, energyMax) then return false end
+	if energyMax > 0 and energyCur < energyMax then return false end
+
+	return true
+end
+
+local function FadeOnUpdate(sel, elapsed)
+	local step = elapsed * FADE_SPEED
+	if currentAlpha < targetAlpha then
+		currentAlpha = DUnitFrames:Clamp(currentAlpha + step, 0, targetAlpha)
+	elseif currentAlpha > targetAlpha then
+		currentAlpha = DUnitFrames:Clamp(currentAlpha - step, targetAlpha, 1)
+	end
+	if PlayerFrame then PlayerFrame:SetAlpha(currentAlpha) end
+	if currentAlpha == targetAlpha then sel:SetScript("OnUpdate", nil) end
+end
+
+function DUnitFrames:UpdateHideWhenFull()
+	if not PlayerFrame then return end
+	if not DUnitFrames:GetConfig("hidewhenfull", false) then
+		targetAlpha = 1
+		currentAlpha = 1
+		if fadeFrame then fadeFrame:SetScript("OnUpdate", nil) end
+		PlayerFrame:SetAlpha(1)
+		return
+	end
+	targetAlpha = ShouldHidePlayerFrame() and 0 or 1
+	if currentAlpha ~= targetAlpha and fadeFrame then fadeFrame:SetScript("OnUpdate", FadeOnUpdate) end
+end
+
+local function SetupHideWhenFull()
+	if fadeFrame or not PlayerFrame then return end
+	fadeFrame = CreateFrame("Frame")
+	fadeFrame:RegisterUnitEvent("UNIT_HEALTH", "player")
+	fadeFrame:RegisterUnitEvent("UNIT_MAXHEALTH", "player")
+	fadeFrame:RegisterUnitEvent("UNIT_POWER_UPDATE", "player")
+	fadeFrame:RegisterUnitEvent("UNIT_MAXPOWER", "player")
+	fadeFrame:RegisterUnitEvent("UNIT_DISPLAYPOWER", "player")
+	fadeFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
+	fadeFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
+	fadeFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+	fadeFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+	fadeFrame:SetScript("OnEvent", function() DUnitFrames:UpdateHideWhenFull() end)
+
+	local function OnHoverChanged()
+		DUnitFrames:UpdateHideWhenFull()
+	end
+
+	PlayerFrame:HookScript("OnEnter", OnHoverChanged)
+	PlayerFrame:HookScript("OnLeave", OnHoverChanged)
+	if healthBar then
+		healthBar:HookScript("OnEnter", OnHoverChanged)
+		healthBar:HookScript("OnLeave", OnHoverChanged)
+	end
+	if manaBar then
+		manaBar:HookScript("OnEnter", OnHoverChanged)
+		manaBar:HookScript("OnLeave", OnHoverChanged)
+	end
+	DUnitFrames:UpdateHideWhenFull()
+end
+
+function DUnitFrames:UpdateAlternateManaBar()
+	if not altManaBar then return end
+	local texPath = DUnitFrames:GetCustomBarTexturePath() or DEFAULT_LEGACY_BAR
+	altManaBar:SetStatusBarTexture(texPath)
+	DUnitFrames:SetFont(altManaBar.textl, 9)
+	DUnitFrames:SetFont(altManaBar.textr, 9)
+
+	if not DUnitFrames:GetConfig("alternatemanabar", true) then
+		altManaBar:Hide()
+		return
+	end
+	if IsPlayerInVehicle() then
+		altManaBar:Hide()
+		return
+	end
+	if PlayerFrame_GetAlternatePowerBar and PlayerFrame_GetAlternatePowerBar() ~= nil then
+		altManaBar:Hide()
+		return
+	end
+	local powerType = UnitPowerType("player")
+	local manaCur = UnitPower("player", Enum.PowerType.Mana)
+	local manaMax = UnitPowerMax("player", Enum.PowerType.Mana)
+	if not DUnitFrames:CanAccessValues(powerType, manaCur, manaMax) then
+		altManaBar:Hide()
+		return
+	end
+	if powerType == Enum.PowerType.Mana or manaMax <= 0 then
+		altManaBar:Hide()
+		return
+	end
+	altManaBar:SetMinMaxValues(0, manaMax)
+	altManaBar:SetValue(manaCur)
+	altManaBar.textl:SetText(DUnitFrames:PN(manaCur, manaMax))
+	altManaBar.textr:SetText(tostring(DUnitFrames:NN(manaCur)))
+	altManaBar:Show()
+end
+
+local function SetupAlternateManaBar()
+	if altManaBar or not PlayerFrame or not manaBar then return end
+	local rawW = manaBar.GetWidth and manaBar:GetWidth() or 120
+	local sw = (DUnitFrames:CanAccessValue(rawW) and rawW and rawW > 0) and (rawW + 4) or 124
+	local sh = 16
+
+	altManaBar = CreateFrame("StatusBar", nil, PlayerFrame)
+	altManaBar:SetSize(sw, sh)
+	altManaBar:SetPoint("TOP", manaBar, "BOTTOM", 0, isModern and -6 or -10)
+	altManaBar:SetStatusBarTexture(DUnitFrames:GetCustomBarTexturePath() or DEFAULT_LEGACY_BAR)
+	altManaBar:SetStatusBarColor(0, 0.35, 1, 1)
+
+	local bg = altManaBar:CreateTexture(nil, "BACKGROUND")
+	bg:SetAllPoints(altManaBar)
+	bg:SetColorTexture(0, 0, 0, 0.5)
+
+	local border = altManaBar:CreateTexture(nil, "BORDER")
+	border:SetTexture("Interface\\Tooltips\\UI-StatusBar-Border")
+	border:SetTexCoord(0, 1, 1, 0)
+	border:SetSize(sw + 3, sh + 4)
+	border:SetPoint("BOTTOM", altManaBar, "BOTTOM", 0, -2)
+
+	altManaBar.textl = altManaBar:CreateFontString(nil, "ARTWORK", "TextStatusBarText")
+	altManaBar.textl:SetPoint("LEFT", altManaBar, "LEFT", 5, 0)
+	DUnitFrames:SetFont(altManaBar.textl, 9)
+
+	altManaBar.textr = altManaBar:CreateFontString(nil, "ARTWORK", "TextStatusBarText")
+	altManaBar.textr:SetPoint("RIGHT", altManaBar, "RIGHT", -5, 0)
+	DUnitFrames:SetFont(altManaBar.textr, 9)
+
+	altManaBar:RegisterUnitEvent("UNIT_POWER_UPDATE", "player")
+	altManaBar:RegisterUnitEvent("UNIT_MAXPOWER", "player")
+	altManaBar:RegisterUnitEvent("UNIT_DISPLAYPOWER", "player")
+	altManaBar:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
+	altManaBar:RegisterEvent("PLAYER_ENTERING_WORLD")
+	altManaBar:SetScript("OnEvent", function() DUnitFrames:UpdateAlternateManaBar() end)
+
+	DUnitFrames:UpdateAlternateManaBar()
+end
+
+function DUnitFrames:UpdatePlayerFrameLayout()
+	if not isModern then
+		if healthBar then DUnitFrames:LayoutBarTexts(healthTexts.left, healthTexts.right, healthTexts.center, healthBar, true, -2) end
+		if manaBar then DUnitFrames:LayoutBarTexts(manaTexts.left, manaTexts.right, manaTexts.center, manaBar, false, -2) end
+	elseif healthBar then
+		DUnitFrames:LayoutBarTexts(healthTexts.left, healthTexts.right, healthTexts.center, healthBar, true, -2)
+	end
+	if PlayerName then
+		local st = DUnitFrames:GetState(PlayerName)
+		if st.nameEntry then DUnitFrames:PositionNameEntry(st.nameEntry) end
+	end
+end
 
 function DUnitFrames:UpdatePlayerFrame()
-	local texture = "Interface\\Addons\\DUnitFrames\\media\\UI-TargetingFrame"
+	if isModern then
+		for i = 1, #borderTextures do
+			local st = DUnitFrames:GetState(borderTextures[i])
+			if st.borderEntry then DUnitFrames:ApplyBorderEntry(st.borderEntry) end
+		end
+		if healthBar then
+			local st = DUnitFrames:GetState(healthBar)
+			if st.barEntry then DUnitFrames:ApplyStatusBarEntry(st.barEntry) end
+		end
+		if manaBar then
+			local st = DUnitFrames:GetState(manaBar)
+			if st.barEntry then DUnitFrames:ApplyStatusBarEntry(st.barEntry) end
+		end
+		DUnitFrames:UpdatePlayerFrameLayout()
+		DUnitFrames:UpdateAlternateManaBar()
+		return
+	end
+
+	local mediaPath = DUnitFrames:GetMediaPath()
+	local texture = mediaPath .. "UI-TargetingFrame"
 	if PlayerFrameTexture then PlayerFrameTexture:SetTexture(texture) end
-	if PlayerStatusTexture then PlayerStatusTexture:SetTexture("Interface\\Addons\\DUnitFrames\\media\\UI-Player-Status") end
-	if PlayerFrameHealthBar then
-		hooksecurefunc(PlayerFrameHealthBar, "SetHeight", function(sel, height)
-			if sel.dufsetheight then return end
-			sel.dufsetheight = true
-			local inVehicle = false
-			if UnitInVehicle or pff.currentEvent == "UNIT_ENTERING_VEHICLE" then inVehicle = UnitInVehicle("PLAYER") end
-			if inVehicle then
-				PlayerFrameHealthBar:SetHeight(12)
-				if PlayerFrameTexture and PlayerFrameTexture.spacer ~= nil then PlayerFrameTexture.spacer:Hide() end
+	if PlayerStatusTexture then PlayerStatusTexture:SetTexture(mediaPath .. "UI-Player-Status") end
+
+	local hpH = DUnitFrames:HPHeight()
+	local inVehicle = IsPlayerInVehicle()
+	local isClassic = DUnitFrames:IsClassicOffset()
+
+	if healthBar then
+		DUnitFrames:WithLock(healthBar, "layout", function()
+			healthBar:SetHeight(inVehicle and 12 or hpH)
+			healthBar:ClearAllPoints()
+			if isClassic then
+				healthBar:SetPoint("TOPLEFT", 91, -27)
 			else
-				PlayerFrameHealthBar:SetHeight(DUnitFrames:HPHeight())
-				if PlayerFrameTexture and PlayerFrameTexture.spacer ~= nil then PlayerFrameTexture.spacer:Show() end
+				healthBar:SetPoint("TOPLEFT", 107, -24)
 			end
-
-			sel.dufsetheight = false
 		end)
-
-		PlayerFrameHealthBar:SetHeight(DUnitFrames:HPHeight())
-		if DUnitFrames:GetWoWBuild() == "CLASSIC" or DUnitFrames:GetWoWBuild() == "TBC" or DUnitFrames:GetWoWBuild() == "MISTS" then
-			PlayerFrameHealthBar:SetPoint("TOPLEFT", 91, -27)
-		else
-			PlayerFrameHealthBar:SetPoint("TOPLEFT", 107, -24)
-		end
 	end
 
-	if PlayerFrameTexture and PlayerFrameTexture.spacer == nil then
-		PlayerFrameTexture.spacer = DUnitFrames:GetParent(PlayerFrameTexture):CreateTexture(nil, "ARTWORK")
-		PlayerFrameTexture.spacer:SetDrawLayer("ARTWORK", 7)
-		hooksecurefunc(PlayerFrameTexture.spacer, "SetVertexColor", function(sel, r, g, b, a)
-			if sel.dufsetvertexcolor then return end
-			sel.dufsetvertexcolor = true
-			sel:SetVertexColor(r, g, b, a)
-			sel.dufsetvertexcolor = false
+	if PlayerFrameTexture then
+		local spacer = DUnitFrames:GetBorderSpacer(PlayerFrameTexture)
+		if spacer == nil then
+			local parent = DUnitFrames:GetParent(PlayerFrameTexture)
+			if parent then
+				spacer = parent:CreateTexture(nil, "ARTWORK")
+				spacer:SetDrawLayer("ARTWORK", 7)
+				DUnitFrames:SetBorderSpacer(PlayerFrameTexture, spacer)
+			end
+		end
+		if spacer then
+			spacer:SetTexCoord(0, 1, 1, 0)
+			spacer:ClearAllPoints()
+			spacer:SetSize(128, 16)
+			if isClassic then
+				spacer:SetPoint("RIGHT", PlayerFrameTexture, "RIGHT", 3, 28 - hpH)
+			else
+				spacer:SetPoint("RIGHT", PlayerFrameTexture, "RIGHT", 1, 30 - hpH)
+			end
+			spacer:SetTexture(texture .. "_Spacer")
+			if inVehicle or hpH >= 32 then
+				spacer:Hide()
+			else
+				spacer:Show()
+			end
+		end
+		local st = DUnitFrames:GetState(PlayerFrameTexture)
+		if st.borderEntry then DUnitFrames:ApplyBorderEntry(st.borderEntry) end
+	end
+
+	if manaBar then
+		DUnitFrames:WithLock(manaBar, "layout", function()
+			manaBar:SetHeight(math.max(1, 38 - hpH))
+			manaBar:ClearAllPoints()
+			if isClassic then
+				manaBar:SetPoint("TOPLEFT", 90, -27 - hpH - 1)
+			else
+				manaBar:SetPoint("TOPLEFT", 107, -24 - hpH - 1)
+			end
 		end)
-
-		PlayerFrameTexture.spacer:SetVertexColor(1, 1, 1)
 	end
 
-	if PlayerFrameTexture and PlayerFrameTexture.spacer then
-		PlayerFrameTexture.spacer:SetTexCoord(0, 1, 1, 0)
-		PlayerFrameTexture.spacer:ClearAllPoints()
-		PlayerFrameTexture.spacer:SetSize(128, 16)
-		if DUnitFrames:GetWoWBuild() == "CLASSIC" or DUnitFrames:GetWoWBuild() == "TBC" or DUnitFrames:GetWoWBuild() == "MISTS" then
-			PlayerFrameTexture.spacer:SetPoint("RIGHT", PlayerFrameTexture, "RIGHT", 3, 28 - DUnitFrames:HPHeight())
-		else
-			PlayerFrameTexture.spacer:SetPoint("RIGHT", PlayerFrameTexture, "RIGHT", 1, 30 - DUnitFrames:HPHeight())
-		end
+	DUnitFrames:UpdatePlayerFrameLayout()
+	DUnitFrames:UpdateAlternateManaBar()
+end
 
-		PlayerFrameTexture.spacer:SetTexture(texture .. "_Spacer")
-		if DUnitFrames:HPHeight() >= 32 then
-			PlayerFrameTexture.spacer:Hide()
-		else
-			PlayerFrameTexture.spacer:Show()
-		end
+local function ApplyLegacyHealthHeight(sel)
+	local inVeh = IsPlayerInVehicle()
+	local hpH = DUnitFrames:HPHeight()
+	sel:SetHeight(inVeh and 12 or hpH)
+	local spacer = PlayerFrameTexture and DUnitFrames:GetBorderSpacer(PlayerFrameTexture)
+	if not spacer then return end
+	if inVeh or hpH >= 32 then
+		spacer:Hide()
+	else
+		spacer:Show()
+	end
+end
 
-		PlayerFrameTexture:SetVertexColor(1, 1, 1)
+local function SetupLegacyPlayerHooks()
+	if healthBar then
+		DUnitFrames:SafeHook(healthBar, "SetHeight", function(sel)
+			DUnitFrames:WithLock(sel, "layout", function() ApplyLegacyHealthHeight(sel) end)
+		end)
+	end
+	if manaBar then
+		DUnitFrames:SafeHook(manaBar, "SetHeight", function(sel)
+			DUnitFrames:WithLock(sel, "layout", function() sel:SetHeight(math.max(1, 38 - DUnitFrames:HPHeight())) end)
+		end)
+		DUnitFrames:SafeHook(manaBar, "SetSize", function(sel)
+			DUnitFrames:WithLock(sel, "layout", function() sel:SetHeight(math.max(1, 38 - DUnitFrames:HPHeight())) end)
+		end)
 	end
 
-	if PlayerFrameManaBar then
-		if DUnitFrames:GetWoWBuild() == "CLASSIC" or DUnitFrames:GetWoWBuild() == "TBC" or DUnitFrames:GetWoWBuild() == "MISTS" then
-			PlayerFrameManaBar:SetHeight(38 - DUnitFrames:HPHeight())
-			PlayerFrameManaBar:SetPoint("TOPLEFT", 90, -27 - DUnitFrames:HPHeight() - 1)
-		else
-			PlayerFrameManaBar:SetHeight(38 - DUnitFrames:HPHeight())
-			PlayerFrameManaBar:SetPoint("TOPLEFT", 107, -24 - DUnitFrames:HPHeight() - 1)
-		end
-	end
+	local vehicleEvents = CreateFrame("Frame")
+	vehicleEvents:RegisterEvent("UNIT_ENTERING_VEHICLE")
+	vehicleEvents:RegisterEvent("UNIT_ENTERED_VEHICLE")
+	vehicleEvents:RegisterEvent("UNIT_EXITED_VEHICLE")
+	vehicleEvents:SetScript("OnEvent", function(_, event, unit)
+		if unit and unit ~= "player" then return end
+		inVehicleEvent = event == "UNIT_ENTERING_VEHICLE" or event == "UNIT_ENTERED_VEHICLE"
+		DUnitFrames:UpdatePlayerFrame()
+		C_Timer.After(0.3, function() DUnitFrames:UpdatePlayerFrame() end)
+	end)
 
-	if PlayerFrameHealthBarTextLeft then
-		if DUnitFrames:GetConfig("namemode", "Over Portrait") == "Inside Health" then
-			PlayerFrameHealthBarTextLeft:ClearAllPoints()
-			PlayerFrameHealthBarTextLeft:SetPoint("BOTTOMLEFT", PlayerFrameHealthBar, "BOTTOMLEFT", 2, 2)
-			PlayerFrameHealthBarTextRight:ClearAllPoints()
-			PlayerFrameHealthBarTextRight:SetPoint("BOTTOMRIGHT", PlayerFrameHealthBar, "BOTTOMRIGHT", -2, 2)
-			PlayerFrameHealthBarText:ClearAllPoints()
-			PlayerFrameHealthBarText:SetPoint("BOTTOM", PlayerFrameHealthBar, "BOTTOM", 0, 2)
-		else
-			PlayerFrameHealthBarTextLeft:ClearAllPoints()
-			PlayerFrameHealthBarTextLeft:SetPoint("LEFT", PlayerFrameHealthBar, "LEFT", 2, 0)
-			PlayerFrameHealthBarTextRight:ClearAllPoints()
-			PlayerFrameHealthBarTextRight:SetPoint("RIGHT", PlayerFrameHealthBar, "RIGHT", -2, 0)
-			PlayerFrameHealthBarText:ClearAllPoints()
-			PlayerFrameHealthBarText:SetPoint("CENTER", PlayerFrameHealthBar, "CENTER", 0, 0)
-		end
+	if UnitFrameHealthBar_Initialize and healthBar then
+		UnitFrameHealthBar_Initialize("player", healthBar, healthTexts.center, true)
 	end
-
-	if PlayerFrameManaBarTextLeft then
-		if DUnitFrames:GetConfig("namemode", "Over Portrait") == "Inside Health" then
-			PlayerFrameManaBarTextLeft:ClearAllPoints()
-			PlayerFrameManaBarTextLeft:SetPoint("LEFT", PlayerFrameManaBar, "LEFT", 2, 0)
-			PlayerFrameManaBarTextRight:ClearAllPoints()
-			PlayerFrameManaBarTextRight:SetPoint("RIGHT", PlayerFrameManaBar, "RIGHT", -2, 0)
-			PlayerFrameManaBarText:ClearAllPoints()
-			PlayerFrameManaBarText:SetPoint("CENTER", PlayerFrameManaBar, "CENTER", 0, 0)
-		else
-			PlayerFrameManaBarTextLeft:ClearAllPoints()
-			PlayerFrameManaBarTextLeft:SetPoint("LEFT", PlayerFrameManaBar, "LEFT", 2, 0)
-			PlayerFrameManaBarTextRight:ClearAllPoints()
-			PlayerFrameManaBarTextRight:SetPoint("RIGHT", PlayerFrameManaBar, "RIGHT", -2, 0)
-			PlayerFrameManaBarText:ClearAllPoints()
-			PlayerFrameManaBarText:SetPoint("CENTER", PlayerFrameManaBar, "CENTER", 0, 0)
-		end
+	if UnitFrameManaBar_Initialize and manaBar then
+		UnitFrameManaBar_Initialize("player", manaBar, manaTexts.center, true)
 	end
 end
 
 function DUnitFrames:PlayerFrameSetup()
-	if PlayerFrameHealthBar then
-		hooksecurefunc(PlayerFrameHealthBar, "SetStatusBarTexture", function(sel, texture)
-			if sel.settexture then return end
-			sel.settexture = true
-			if DUFTAB["bartexture"] and DUFTAB["bartexture"] > 0 then
-				sel:SetStatusBarTexture("Interface\\Addons\\DUnitFrames\\media\\bars\\bar_" .. DUFTAB["bartexture"])
-			else
-				sel:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
-			end
+	if not PlayerFrame then return end
+	isModern = DUnitFrames:IsModernPlayerFrame()
+	borderTextures = {}
+	healthTexts = {}
+	manaTexts = {}
 
-			sel.settexture = false
-		end)
-
-		PlayerFrameHealthBar:SetStatusBarTexture("")
+	if isModern then
+		local container = PlayerFrame.PlayerFrameContainer
+		local main = PlayerFrame.PlayerFrameContent.PlayerFrameContentMain
+		healthContainer = main.HealthBarsContainer
+		healthBar = healthContainer and healthContainer.HealthBar
+		manaBar = main.ManaBarArea and main.ManaBarArea.ManaBar
+		portrait = container and container.PlayerPortrait
+		if container and container.FrameTexture then tinsert(borderTextures, container.FrameTexture) end
+		if container and container.AlternatePowerFrameTexture then tinsert(borderTextures, container.AlternatePowerFrameTexture) end
+		if container and container.VehicleFrameTexture then tinsert(borderTextures, container.VehicleFrameTexture) end
+		if main and main.LevelBackgroundCircle then tinsert(borderTextures, main.LevelBackgroundCircle) end
+		if healthContainer then
+			healthTexts.left = healthContainer.LeftText
+			healthTexts.right = healthContainer.RightText
+			healthTexts.center = healthContainer.HealthBarText
+		end
+		if manaBar then
+			manaTexts.left = manaBar.LeftText
+			manaTexts.right = manaBar.RightText
+			manaTexts.center = manaBar.ManaBarText
+		end
+	else
+		healthBar = PlayerFrameHealthBar
+		manaBar = PlayerFrameManaBar
+		portrait = PlayerPortrait
+		if PlayerFrameTexture then tinsert(borderTextures, PlayerFrameTexture) end
+		healthTexts.left = PlayerFrame.HealthBarTextLeft or PlayerFrameHealthBarTextLeft
+		healthTexts.right = PlayerFrame.HealthBarTextRight or PlayerFrameHealthBarTextRight
+		healthTexts.center = PlayerFrame.HealthBarText or PlayerFrameHealthBarText
+		manaTexts.left = PlayerFrame.ManaBarTextLeft or PlayerFrameManaBarTextLeft
+		manaTexts.right = PlayerFrame.ManaBarTextRight or PlayerFrameManaBarTextRight
+		manaTexts.center = PlayerFrame.ManaBarText or PlayerFrameManaBarText
 	end
 
-	if PlayerFrameManaBar then
-		hooksecurefunc(PlayerFrameManaBar, "SetStatusBarTexture", function(sel, texture)
-			if sel.settexture then return end
-			sel.settexture = true
-			if DUFTAB["bartexture"] and DUFTAB["bartexture"] > 0 then
-				sel:SetStatusBarTexture("Interface\\Addons\\DUnitFrames\\media\\bars\\bar_" .. DUFTAB["bartexture"])
-			else
-				sel:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
-			end
-
-			sel.settexture = false
-		end)
-
-		PlayerFrameManaBar:SetStatusBarTexture("")
+	local function GetHealthValues()
+		local u = GetPlayerUnit()
+		return UnitHealth(u), UnitHealthMax(u)
 	end
 
-	if PlayerFrame.HealthBarTextLeft then
-		PlayerFrameHealthBarText = PlayerFrame.HealthBarText
-		PlayerFrameHealthBarTextLeft = PlayerFrame.HealthBarTextLeft
-		PlayerFrameHealthBarTextRight = PlayerFrame.HealthBarTextRight
-		PlayerFrameManaBarText = PlayerFrame.ManaBarText
-		PlayerFrameManaBarTextLeft = PlayerFrame.ManaBarTextLeft
-		PlayerFrameManaBarTextRight = PlayerFrame.ManaBarTextRight
+	local function GetPowerValues()
+		local u = GetPlayerUnit()
+		return UnitPower(u), UnitPowerMax(u)
 	end
 
-	if PlayerFrameHealthBar then
-		hooksecurefunc(PlayerFrameHealthBar, "SetStatusBarColor", function(sel, oR, oG, oB)
-			if sel.dufsetvertexcolor then return end
-			sel.dufsetvertexcolor = true
-			local r, g, b = DUnitFrames:GetBarColor("PLAYER", sel)
-			if r and g and b then
-				sel:SetStatusBarColor(r, g, b)
-			else
-				sel:SetStatusBarColor(oR, oG, oB)
-			end
-
-			sel.dufsetvertexcolor = false
-		end)
-
-		PlayerFrameHealthBar:SetStatusBarColor(PlayerFrameHealthBar:GetStatusBarColor())
+	if healthBar then
+		DUnitFrames:RegisterStatusBar(healthBar, {
+			["getUnit"] = GetPlayerUnit,
+			["isHealth"] = true,
+			["isModern"] = isModern,
+			["mask"] = healthContainer and healthContainer.HealthBarMask,
+			["defaultAtlas"] = "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Health",
+			["statusAtlas"] = "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Health-Status"
+		})
 	end
 
-	if PlayerFrameHealthBarTextRight then
-		hooksecurefunc(PlayerFrameHealthBarTextRight, "SetText", function(sel, text)
-			if sel.dufsettext then return end
-			sel.dufsettext = true
-			DUnitFrames:SetFont(sel)
-			local newText = DUnitFrames:ModifyText(text, UnitHealth("PLAYER"), UnitHealthMax("PLAYER"), "PlayerFrameHealthBarTextRight")
-			sel:SetText(newText)
-			sel.dufsettext = false
-		end)
-
-		PlayerFrameHealthBarTextRight:SetText(PlayerFrameHealthBarTextRight:GetText())
+	if manaBar then
+		DUnitFrames:RegisterStatusBar(manaBar, {
+			["getUnit"] = GetPlayerUnit,
+			["isHealth"] = false,
+			["isModern"] = isModern,
+			["mask"] = manaBar.ManaBarMask,
+			["defaultAtlas"] = "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Mana"
+		})
 	end
 
-	if PlayerFrameHealthBarTextLeft then
-		hooksecurefunc(PlayerFrameHealthBarTextLeft, "SetText", function(sel, text)
-			if sel.dufsettext then return end
-			sel.dufsettext = true
-			DUnitFrames:SetFont(sel)
-			local newText = DUnitFrames:ModifyText(text, UnitHealth("PLAYER"), UnitHealthMax("PLAYER"), "PlayerFrameHealthBarTextLeft")
-			sel:SetText(newText)
-			sel.dufsettext = false
-		end)
-
-		PlayerFrameHealthBarTextLeft:SetText(PlayerFrameHealthBarTextLeft:GetText())
+	for i = 1, #borderTextures do
+		DUnitFrames:RegisterBorderTexture(borderTextures[i], GetPlayerUnit, isModern)
 	end
 
-	if PlayerFrameHealthBarText then
-		hooksecurefunc(PlayerFrameHealthBarText, "SetText", function(sel, text)
-			if sel.dufsettext then return end
-			sel.dufsettext = true
-			DUnitFrames:SetFont(sel)
-			local newText = DUnitFrames:ModifyText(text, UnitHealth("PLAYER"), UnitHealthMax("PLAYER"), "PlayerFrameHealthBarText")
-			sel:SetText(newText)
-			sel.dufsettext = false
-		end)
-
-		PlayerFrameHealthBarText:SetText(PlayerFrameHealthBarText:GetText())
+	if healthTexts.left then DUnitFrames:HookStatusBarText(healthTexts.left, GetHealthValues, healthBar) end
+	if healthTexts.right then DUnitFrames:HookStatusBarText(healthTexts.right, GetHealthValues, healthBar) end
+	if healthTexts.center then DUnitFrames:HookStatusBarText(healthTexts.center, GetHealthValues, healthBar) end
+	if manaTexts.left then
+		DUnitFrames:HookStatusBarText(manaTexts.left, GetPowerValues, manaBar)
+		DUnitFrames:HookManaTextVisibility(manaTexts.left)
 	end
-
-	if PlayerFrameManaBarTextLeft then
-		hooksecurefunc(PlayerFrameManaBarTextLeft, "SetText", function(sel, text)
-			if sel.dufsettext then return end
-			sel.dufsettext = true
-			DUnitFrames:SetFont(sel)
-			local newText = DUnitFrames:ModifyText(text, UnitPower("PLAYER"), UnitPowerMax("PLAYER"), "PlayerFrameManaBarTextLeft")
-			sel:SetText(newText)
-			sel.dufsettext = false
-		end)
-
-		PlayerFrameManaBarTextLeft:SetText(PlayerFrameManaBarTextLeft:GetText())
+	if manaTexts.right then
+		DUnitFrames:HookStatusBarText(manaTexts.right, GetPowerValues, manaBar)
+		DUnitFrames:HookManaTextVisibility(manaTexts.right)
 	end
-
-	if PlayerFrameManaBarTextRight then
-		hooksecurefunc(PlayerFrameManaBarTextRight, "SetText", function(sel, text)
-			if sel.dufsettext then return end
-			sel.dufsettext = true
-			DUnitFrames:SetFont(sel)
-			local newText = DUnitFrames:ModifyText(text, UnitPower("PLAYER"), UnitPowerMax("PLAYER"), "PlayerFrameManaBarTextRight")
-			sel:SetText(newText)
-			sel.dufsettext = false
-		end)
-
-		PlayerFrameManaBarTextRight:SetText(PlayerFrameManaBarTextRight:GetText())
-	end
-
-	if PlayerFrameManaBarText then
-		hooksecurefunc(PlayerFrameManaBarText, "SetText", function(sel, text)
-			if sel.dufsettext then return end
-			sel.dufsettext = true
-			DUnitFrames:SetFont(sel)
-			local newText = DUnitFrames:ModifyText(text, UnitPower("PLAYER"), UnitPowerMax("PLAYER"), "PlayerFrameManaBarText")
-			sel:SetText(newText)
-			sel.dufsettext = false
-		end)
-
-		PlayerFrameManaBarText:SetText(PlayerFrameManaBarText:GetText())
+	if manaTexts.center then
+		DUnitFrames:HookStatusBarText(manaTexts.center, GetPowerValues, manaBar)
+		DUnitFrames:HookManaTextVisibility(manaTexts.center)
 	end
 
 	if PlayerName then
-		if DUnitFrames:GetConfig("namemode", "Over Portrait") ~= "Inside Health" then
-			PlayerName:SetParent(DUFHIDDEN)
-		else
-			hooksecurefunc(PlayerName, "SetText", function(sel, text, ...)
-				if sel.dufsettext then return end
-				sel.dufsettext = true
-				DUnitFrames:SetFont(sel, DUnitFrames:GetConfig("namesize", 10))
-				sel.dufsettext = false
+		DUnitFrames:RegisterNameText(PlayerName, {
+			["owner"] = PlayerFrame,
+			["portrait"] = portrait,
+			["healthBar"] = healthBar,
+			["healthAnchor"] = healthContainer or healthBar,
+			["manaBar"] = manaBar,
+			["overPortraitY"] = 12,
+			["overHealthY"] = isModern and 4 or 6
+		})
+	end
+
+	if isModern then
+		if PlayerFrame_UpdateHealthBarVisuals then
+			hooksecurefunc("PlayerFrame_UpdateHealthBarVisuals", function()
+				if healthBar then
+					local st = DUnitFrames:GetState(healthBar)
+					if st.barEntry then DUnitFrames:ApplyStatusBarEntry(st.barEntry) end
+				end
+				DUnitFrames:UpdatePlayerFrameLayout()
 			end)
-
-			PlayerName:SetFont(STANDARD_TEXT_FONT, DUnitFrames:GetConfig("namesize", 10), DUnitFrames:GetFontFlags())
-			PlayerName:SetText(PlayerName:GetText())
 		end
-	end
-
-	if PlayerFrameTexture then
-		hooksecurefunc(PlayerFrameTexture, "SetVertexColor", function(sel, oR, oG, oB)
-			if sel.dufsetvertexcolor then return end
-			sel.dufsetvertexcolor = true
-			local r, g, b, isDefault = DUnitFrames:GetBorderColor("PLAYER", sel)
-			if r and g and b and not isDefault then
-				sel:SetVertexColor(r, g, b, 1)
-			else
-				sel:SetVertexColor(oR, oG, oB, 1)
-			end
-
-			if sel.spacer then sel.spacer:SetVertexColor(sel:GetVertexColor()) end
-			sel.dufsetvertexcolor = false
-		end)
-
-		PlayerFrameTexture:SetVertexColor(1, 1, 1)
-	end
-
-	if PlayerFrameManaBarTextLeft and not PlayerFrameManaBarTextLeft.hooked then
-		PlayerFrameManaBarTextLeft.hooked = true
-		hooksecurefunc(PlayerFrameManaBarTextLeft, "Show", function(sel, ...) if DUnitFrames:HPHeight() >= 32 then sel:Hide() end end)
-	end
-
-	if PlayerFrameManaBarTextRight and not PlayerFrameManaBarTextRight.hooked then
-		PlayerFrameManaBarTextRight.hooked = true
-		hooksecurefunc(PlayerFrameManaBarTextRight, "Show", function(sel, ...) if DUnitFrames:HPHeight() >= 32 then sel:Hide() end end)
-	end
-
-	if PlayerFrameManaBarText and not PlayerFrameManaBarText.hooked then
-		PlayerFrameManaBarText.hooked = true
-		hooksecurefunc(PlayerFrameManaBarText, "Show", function(sel, ...) if DUnitFrames:HPHeight() >= 32 then sel:Hide() end end)
-	end
-
-	if PlayerFrameManaBar then
-		hooksecurefunc(PlayerFrameManaBar, "SetHeight", function(sel)
-			if sel.dufsetheight then return end
-			sel.dufsetheight = true
-			if DUnitFrames:GetWoWBuild() == "CLASSIC" or DUnitFrames:GetWoWBuild() == "TBC" or DUnitFrames:GetWoWBuild() == "MISTS" then
-				if 38 - DUnitFrames:HPHeight() > 1 then
-					sel:SetHeight(38 - DUnitFrames:HPHeight())
-				else
-					sel:SetHeight(1)
+		if PlayerFrame_UpdateManaBarVisuals then
+			hooksecurefunc("PlayerFrame_UpdateManaBarVisuals", function()
+				if manaBar then
+					local st = DUnitFrames:GetState(manaBar)
+					if st.barEntry then DUnitFrames:ApplyStatusBarEntry(st.barEntry) end
 				end
-			else
-				if 38 - DUnitFrames:HPHeight() > 1 then
-					sel:SetHeight(38 - DUnitFrames:HPHeight())
-				else
-					sel:SetHeight(1)
-				end
-			end
-
-			sel.dufsetheight = false
-		end)
-
-		PlayerFrameManaBar:SetHeight(27)
-		hooksecurefunc(PlayerFrameManaBar, "SetSize", function(sel)
-			if sel.dufsetsize then return end
-			sel.dufsetsize = true
-			if DUnitFrames:GetWoWBuild() == "CLASSIC" or DUnitFrames:GetWoWBuild() == "TBC" or DUnitFrames:GetWoWBuild() == "MISTS" then
-				if 38 - DUnitFrames:HPHeight() > 1 then
-					sel:SetHeight(38 - DUnitFrames:HPHeight())
-				else
-					sel:SetHeight(1)
-				end
-			else
-				if 38 - DUnitFrames:HPHeight() > 1 then
-					sel:SetHeight(38 - DUnitFrames:HPHeight())
-				else
-					sel:SetHeight(1)
-				end
-			end
-
-			sel.dufsetsize = false
-		end)
-	end
-
-	if PlayerFrameAlternateManaBar == nil then
-		local sw = PlayerFrameManaBar:GetWidth() + 4
-		local sh = 16
-		PlayerFrameAlternateManaBar = CreateFrame("Frame", "PlayerFrameAlternateManaBar")
-		PlayerFrameAlternateManaBar:SetParent(PlayerFrame)
-		PlayerFrameAlternateManaBar:SetSize(sw, sh)
-		PlayerFrameAlternateManaBar:SetPoint("TOP", PlayerFrameManaBar, "BOTTOM", 0, -10)
-		PlayerFrameAlternateManaBar.texture = PlayerFrameAlternateManaBar:CreateTexture(nil, "BACKGROUND")
-		PlayerFrameAlternateManaBar.texture:SetTexture("Interface\\TargetingFrame\\UI-StatusBar")
-		PlayerFrameAlternateManaBar.texture:SetSize(10, sh - 4)
-		PlayerFrameAlternateManaBar.texture:SetPoint("LEFT", PlayerFrameAlternateManaBar, "LEFT", 2, 0)
-		PlayerFrameAlternateManaBar.texture:SetColorTexture(0, 0, 1, 1)
-		PlayerFrameAlternateManaBar.texture2 = PlayerFrameAlternateManaBar:CreateTexture(nil, "BORDER")
-		PlayerFrameAlternateManaBar.texture2:SetTexture("Interface\\Tooltips\\UI-StatusBar-Border")
-		PlayerFrameAlternateManaBar.texture2:SetTexCoord(0, 1, 1, 0)
-		PlayerFrameAlternateManaBar.texture2:SetSize(sw + 3, sh + 4)
-		PlayerFrameAlternateManaBar.texture2:SetPoint("BOTTOM", PlayerFrameAlternateManaBar, "BOTTOM", 0, -2)
-		PlayerFrameAlternateManaBar.textl = PlayerFrameAlternateManaBar:CreateFontString(nil, "ARTWORK", "TextStatusBarText")
-		PlayerFrameAlternateManaBar.textl:SetFont(STANDARD_TEXT_FONT, 9, DUnitFrames:GetFontFlags())
-		PlayerFrameAlternateManaBar.textl:SetShadowOffset(1, -1)
-		PlayerFrameAlternateManaBar.textl:SetPoint("LEFT", PlayerFrameAlternateManaBar, "LEFT", 5, 0)
-		PlayerFrameAlternateManaBar.textr = PlayerFrameAlternateManaBar:CreateFontString(nil, "ARTWORK", "TextStatusBarText")
-		PlayerFrameAlternateManaBar.textr:SetFont(STANDARD_TEXT_FONT, 9, DUnitFrames:GetFontFlags())
-		PlayerFrameAlternateManaBar.textr:SetShadowOffset(1, -1)
-		PlayerFrameAlternateManaBar.textr:SetPoint("RIGHT", PlayerFrameAlternateManaBar, "RIGHT", -5, 0)
-		function PlayerFrameAlternateManaBar.think()
-			-- when current power is mana or the maxmana is <= 0
-			if UnitPowerType("PLAYER") == Enum.PowerType.Mana or UnitPowerMax("PLAYER", Enum.PowerType.Mana) <= 0 then
-				PlayerFrameAlternateManaBar:Hide() -- hide when warrior, rogue, ... or when current power is mana
-			elseif DUnitFrames:GetConfig("alternatemanabar", true) then
-				PlayerFrameAlternateManaBar:Show()
-				local per = UnitPower("PLAYER", Enum.PowerType.Mana) / UnitPowerMax("PLAYER", Enum.PowerType.Mana)
-				PlayerFrameAlternateManaBar.texture:SetWidth(per * PlayerFrameAlternateManaBar:GetWidth() - 4)
-				PlayerFrameAlternateManaBar.textl:SetText(DUnitFrames:PN(UnitPower("PLAYER", Enum.PowerType.Mana), UnitPowerMax("PLAYER", Enum.PowerType.Mana)))
-				PlayerFrameAlternateManaBar.textr:SetText(DUnitFrames:NN(UnitPower("PLAYER", Enum.PowerType.Mana)))
-			else
-				PlayerFrameAlternateManaBar:Hide()
-			end
-
-			if DUnitFrames:GetConfig("namemode", "Over Portrait") == "Inside Health" then
-				PlayerName:ClearAllPoints()
-				PlayerName:SetPoint("TOP", PlayerFrameHealthBar, "TOP", 0, -1)
-			end
-
-			C_Timer.After(0.1, PlayerFrameAlternateManaBar.think)
+				DUnitFrames:UpdateAlternateManaBar()
+			end)
 		end
-
-		PlayerFrameAlternateManaBar.think()
+		if PlayerFrame_UpdatePlayerNameTextAnchor then
+			hooksecurefunc("PlayerFrame_UpdatePlayerNameTextAnchor", function() DUnitFrames:UpdatePlayerFrameLayout() end)
+		end
+	else
+		SetupLegacyPlayerHooks()
 	end
 
-	UnitFrameHealthBar_Initialize("player", PlayerFrameHealthBar, PlayerFrameHealthBarText, true)
-	UnitFrameManaBar_Initialize("player", PlayerFrameManaBar, PlayerFrameManaBarText, true)
-	if ComboPointPlayerFrame ~= nil then
-		hooksecurefunc(ComboPointPlayerFrame, "SetPoint", function(sel, ...)
-			local _, class = UnitClass("PLAYER")
+	SetupAlternateManaBar()
+
+	if ComboPointPlayerFrame and altManaBar then
+		DUnitFrames:SafeHook(ComboPointPlayerFrame, "SetPoint", function(sel)
+			local _, class = UnitClass("player")
 			if class == "DRUID" then
-				if sel.dufsetpoint then return end
-				sel.dufsetpoint = true
-				sel:SetScale(0.82)
-				sel:SetPoint("TOP", PlayerFrameAlternateManaBar, "BOTTOM", 0, 0)
-				sel.dufsetpoint = false
+				DUnitFrames:WithLock(sel, "comboPoint", function()
+					sel:SetScale(0.82)
+					sel:SetPoint("TOP", altManaBar, "BOTTOM", 0, 0)
+				end)
 			end
 		end)
 	end
 
+	DUnitFrames:UpdateComboPointsVisibility()
+	SetupHideWhenFull()
 	DUnitFrames:UpdatePlayerFrame()
 end
