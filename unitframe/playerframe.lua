@@ -18,6 +18,7 @@ local fadeFrame = nil
 local currentAlpha = 1
 local targetAlpha = 1
 local secretPollElapsed = 0
+local hoveredRegions = {}
 
 local fullResourceCurve = nil
 if C_CurveUtil and C_CurveUtil.CreateCurve and Enum and Enum.LuaCurveType and Enum.LuaCurveType.Step then
@@ -27,13 +28,17 @@ if C_CurveUtil and C_CurveUtil.CreateCurve and Enum and Enum.LuaCurveType and En
 	fullResourceCurve:AddPoint(1, 0)
 end
 
+local function SafeBool(val)
+	return DUnitFrames:CanAccessValue(val) and val == true
+end
+
 local function GetPlayerUnit()
 	return (PlayerFrame and PlayerFrame.unit) or "player"
 end
 
 local function IsPlayerInVehicle()
 	if GetPlayerUnit() == "vehicle" then return true end
-	if UnitInVehicle and UnitInVehicle("player") then return true end
+	if UnitInVehicle and SafeBool(UnitInVehicle("player")) then return true end
 	return inVehicleEvent
 end
 
@@ -69,18 +74,29 @@ function DUnitFrames:UpdateComboPointsVisibility()
 	end
 end
 
+local function IsRegionHovered(region)
+	if not region then return false end
+	if region.IsMouseOver then
+		local over = region:IsMouseOver()
+		if DUnitFrames:CanAccessValue(over) then
+			return over == true
+		end
+	end
+	return hoveredRegions[region] == true
+end
+
 local function IsPlayerFrameHovered()
-	if PlayerFrame and PlayerFrame:IsMouseOver() then return true end
-	if healthBar and healthBar:IsMouseOver() then return true end
-	if manaBar and manaBar:IsMouseOver() then return true end
+	if IsRegionHovered(PlayerFrame) then return true end
+	if IsRegionHovered(healthBar) then return true end
+	if IsRegionHovered(manaBar) then return true end
 	return false
 end
 
 local function EvaluateHideWhenFull()
 	if not DUnitFrames:GetConfig("hidewhenfull", false) then return false, false end
 	if not PlayerFrame then return false, false end
-	if UnitAffectingCombat and UnitAffectingCombat("player") then return false, false end
-	if UnitExists("target") then return false, false end
+	if (InCombatLockdown and InCombatLockdown()) or (UnitAffectingCombat and SafeBool(UnitAffectingCombat("player"))) then return false, false end
+	if SafeBool(UnitExists("target")) then return false, false end
 	if IsPlayerFrameHovered() then return false, false end
 
 	local hp = UnitHealth("player")
@@ -155,6 +171,7 @@ function DUnitFrames:UpdateHideWhenFull()
 		fadeFrame:SetScript("OnUpdate", FadeOnUpdate)
 	elseif fadeFrame and fadeFrame:GetScript("OnUpdate") == SecretHideOnUpdate then
 		fadeFrame:SetScript("OnUpdate", nil)
+		PlayerFrame:SetAlpha(currentAlpha)
 	end
 end
 
@@ -172,20 +189,29 @@ local function SetupHideWhenFull()
 	fadeFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 	fadeFrame:SetScript("OnEvent", function() DUnitFrames:UpdateHideWhenFull() end)
 
-	local function OnHoverChanged()
-		DUnitFrames:UpdateHideWhenFull()
+	local function HookHover(region)
+		if not region or not region.HookScript then return end
+		region:HookScript("OnEnter", function(sel)
+			hoveredRegions[sel] = true
+			DUnitFrames:UpdateHideWhenFull()
+		end)
+		region:HookScript("OnLeave", function(sel)
+			hoveredRegions[sel] = nil
+			DUnitFrames:UpdateHideWhenFull()
+		end)
+		if not region.HasScript or region:HasScript("OnHide") then
+			region:HookScript("OnHide", function(sel)
+				if hoveredRegions[sel] then
+					hoveredRegions[sel] = nil
+					DUnitFrames:UpdateHideWhenFull()
+				end
+			end)
+		end
 	end
 
-	PlayerFrame:HookScript("OnEnter", OnHoverChanged)
-	PlayerFrame:HookScript("OnLeave", OnHoverChanged)
-	if healthBar then
-		healthBar:HookScript("OnEnter", OnHoverChanged)
-		healthBar:HookScript("OnLeave", OnHoverChanged)
-	end
-	if manaBar then
-		manaBar:HookScript("OnEnter", OnHoverChanged)
-		manaBar:HookScript("OnLeave", OnHoverChanged)
-	end
+	HookHover(PlayerFrame)
+	HookHover(healthBar)
+	HookHover(manaBar)
 	DUnitFrames:UpdateHideWhenFull()
 end
 
