@@ -141,8 +141,10 @@ function DUnitFrames:ApplyModernFrameTexture(region)
 	local spec = st.modernFrameSpec
 	if not spec then return end
 	if spec.shouldApply and not spec.shouldApply() then return end
+	local file = type(spec.file) == "function" and spec.file() or spec.file
+	if not file then return end
 	DUnitFrames:WithLock(region, "frameTex", function()
-		region:SetTexture(MEDIA_PATH .. spec.file)
+		region:SetTexture(MEDIA_PATH .. file)
 		region:SetTexCoord(0, spec.cropW / 512, 0, spec.cropH / 256)
 		region:SetSize(spec.uiW, spec.uiH)
 	end)
@@ -152,6 +154,13 @@ function DUnitFrames:RegisterModernFrameTexture(region, spec)
 	if not region or not spec then return end
 	local st = DUnitFrames:GetState(region)
 	st.modernFrameSpec = spec
+	if region.SetAtlas then
+		DUnitFrames:SafeHook(region, "SetAtlas", function(sel)
+			DUnitFrames:ApplyModernFrameTexture(sel)
+			local regSt = DUnitFrames:GetState(sel)
+			if regSt.borderEntry then DUnitFrames:ApplyBorderEntry(regSt.borderEntry) end
+		end)
+	end
 	DUnitFrames:ApplyModernFrameTexture(region)
 end
 
@@ -566,6 +575,7 @@ function DUnitFrames:ApplyStatusBarEntry(entry, restoreDefault)
 			ApplyModernManaBar(bar, entry, unit, customPath, restoreDefault)
 		end
 	end)
+	if entry.onApply then entry.onApply(unit, customPath) end
 end
 
 function DUnitFrames:RegisterStatusBar(bar, opts)
@@ -588,7 +598,8 @@ function DUnitFrames:RegisterStatusBar(bar, opts)
 		["defaultAtlas"] = opts.defaultAtlas,
 		["statusAtlas"] = opts.statusAtlas,
 		["getDefaultAtlas"] = opts.getDefaultAtlas,
-		["getStatusAtlas"] = opts.getStatusAtlas
+		["getStatusAtlas"] = opts.getStatusAtlas,
+		["onApply"] = opts.onApply
 	}
 	local initTex = bar.GetStatusBarTexture and bar:GetStatusBarTexture()
 	if initTex and initTex.GetAtlas then
@@ -758,15 +769,22 @@ function DUnitFrames:PositionNameEntry(entry)
 		nameFS:SetPoint("BOTTOM", entry.portrait, "TOP", 0, entry.overPortraitY or 12)
 	elseif mode == "Over Health" then
 		local buffsOnTop = entry.owner and entry.owner.buffsOnTop
+		local hAnchor = entry.getHealthAnchor and entry.getHealthAnchor() or entry.healthAnchor
+		local hBar = entry.getHealthBar and entry.getHealthBar() or entry.healthBar
 		if buffsOnTop and entry.manaBar then
 			nameFS:SetPoint("TOP", entry.manaBar, "BOTTOM", 0, -4)
-		elseif entry.healthAnchor then
-			nameFS:SetPoint("BOTTOM", entry.healthAnchor, "TOP", 0, entry.overHealthY or 6)
-		elseif entry.healthBar then
-			nameFS:SetPoint("BOTTOM", entry.healthBar, "TOP", 0, entry.overHealthY or 6)
+		elseif hAnchor then
+			nameFS:SetPoint("BOTTOM", hAnchor, "TOP", 0, entry.overHealthY or 6)
+		elseif hBar then
+			nameFS:SetPoint("BOTTOM", hBar, "TOP", 0, entry.overHealthY or 6)
 		end
-	elseif mode == "Inside Health" and entry.healthBar then
-		nameFS:SetPoint("TOP", entry.healthBar, "TOP", 0, -1)
+	elseif mode == "Inside Health" then
+		local hBar = entry.getHealthBar and entry.getHealthBar() or entry.healthBar
+		if hBar then
+			nameFS:SetPoint("TOP", hBar, "TOP", 0, -1)
+		elseif entry.portrait then
+			nameFS:SetPoint("BOTTOM", entry.portrait, "TOP", 0, entry.overPortraitY or 12)
+		end
 	elseif entry.portrait then
 		nameFS:SetPoint("BOTTOM", entry.portrait, "TOP", 0, entry.overPortraitY or 12)
 	end
@@ -788,6 +806,8 @@ function DUnitFrames:RegisterNameText(nameFS, opts)
 		["portrait"] = opts.portrait,
 		["healthBar"] = opts.healthBar,
 		["healthAnchor"] = opts.healthAnchor,
+		["getHealthBar"] = opts.getHealthBar,
+		["getHealthAnchor"] = opts.getHealthAnchor,
 		["manaBar"] = opts.manaBar,
 		["overPortraitY"] = opts.overPortraitY,
 		["overHealthY"] = opts.overHealthY
@@ -1013,6 +1033,112 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 	local legacyFlash
 	local legacyBg
 	local legacyNameBg
+	local combatHealthBar
+	local combatHealthActive = false
+
+	local function GetActiveHealthAnchor()
+		if combatHealthActive and combatHealthBar then return combatHealthBar end
+		return healthContainer or healthBar
+	end
+
+	local function GetActiveHealthBar()
+		if combatHealthActive and combatHealthBar then return combatHealthBar end
+		return healthBar
+	end
+
+	local function SyncCombatHealthBarVisuals(targetUnit, customPath)
+		if not combatHealthBar or not healthBar then return end
+		local st = DUnitFrames:GetState(healthBar)
+		local barEntry = st and st.barEntry
+		if not barEntry then return end
+		local u = targetUnit or unit
+		local cPath = customPath
+		if cPath == nil then cPath = DUnitFrames:GetCustomBarTexturePath() end
+		local spec = {
+			["defaultAtlas"] = barEntry.defaultAtlas,
+			["statusAtlas"] = barEntry.statusAtlas,
+			["getDefaultAtlas"] = barEntry.getDefaultAtlas,
+			["getStatusAtlas"] = barEntry.getStatusAtlas
+		}
+		ApplyModernHealthBar(combatHealthBar, spec, u, cPath)
+		local tex = combatHealthBar:GetStatusBarTexture()
+		if tex and tex.SetDrawLayer then tex:SetDrawLayer("BACKGROUND", 0) end
+	end
+
+	local function EnsureCombatHealthBar()
+		if combatHealthBar or not isModern then return combatHealthBar end
+		local content = frame.TargetFrameContent
+		local main = content and content.TargetFrameContentMain
+		if not main then return nil end
+		local parent = content or main
+		combatHealthBar = CreateFrame("StatusBar", nil, parent)
+		if combatHealthBar.EnableMouse then combatHealthBar:EnableMouse(false) end
+		if combatHealthBar.SetFrameLevel then
+			local mainLevel = main.GetFrameLevel and main:GetFrameLevel() or nil
+			local contentLevel = content and content.GetFrameLevel and content:GetFrameLevel() or nil
+			if DUnitFrames:CanAccessValues(mainLevel, contentLevel) and contentLevel and mainLevel and contentLevel < mainLevel then
+				combatHealthBar:SetFrameLevel(contentLevel)
+			elseif DUnitFrames:CanAccessValue(mainLevel) and mainLevel and mainLevel > 1 then
+				combatHealthBar:SetFrameLevel(mainLevel - 1)
+			end
+		end
+		combatHealthBar:Hide()
+		if healthBar then
+			DUnitFrames:SafeHook(healthBar, "SetMinMaxValues", function(_, mn, mx)
+				if combatHealthActive and combatHealthBar then combatHealthBar:SetMinMaxValues(mn, mx) end
+			end)
+			DUnitFrames:SafeHook(healthBar, "SetValue", function(_, val, interp)
+				if combatHealthActive and combatHealthBar then combatHealthBar:SetValue(val, interp) end
+			end)
+			DUnitFrames:SafeHook(healthBar, "SetAlpha", function(sel)
+				if combatHealthActive then
+					DUnitFrames:WithLock(sel, "combatAlpha", function() sel:SetAlpha(0) end)
+				end
+			end)
+		end
+		return combatHealthBar
+	end
+
+	local function SetCombatHealthBarActive(active)
+		if not isModern then return end
+		if active then
+			local bar = EnsureCombatHealthBar()
+			local main = frame.TargetFrameContent and frame.TargetFrameContent.TargetFrameContentMain
+			if not bar or not main then return end
+			local modernHpH = DUnitFrames:GetModernBarLayout()
+			local isForever = DUnitFrames:IsForever()
+			local x = 24
+			local w = isForever and 120 or 124
+			local topY = isForever and -26.5 or -40
+			combatHealthActive = true
+			bar:ClearAllPoints()
+			bar:SetPoint("TOPLEFT", main, "TOPLEFT", x, topY)
+			bar:SetSize(w, modernHpH)
+			SyncCombatHealthBarVisuals(unit)
+			if healthBar then
+				if healthBar.GetMinMaxValues then
+					local mn, mx = healthBar:GetMinMaxValues()
+					bar:SetMinMaxValues(mn, mx)
+				end
+				if healthBar.GetValue then bar:SetValue(healthBar:GetValue()) end
+				DUnitFrames:WithLock(healthBar, "combatAlpha", function() healthBar:SetAlpha(0) end)
+			end
+			if healthContainer and healthContainer.TempMaxHealthLoss then
+				healthContainer.TempMaxHealthLoss:SetAlpha(0)
+			end
+			bar:Show()
+		else
+			if not combatHealthActive and not combatHealthBar then return end
+			combatHealthActive = false
+			if combatHealthBar then combatHealthBar:Hide() end
+			if healthBar then
+				DUnitFrames:WithLock(healthBar, "combatAlpha", function() healthBar:SetAlpha(1) end)
+			end
+			if healthContainer and healthContainer.TempMaxHealthLoss then
+				healthContainer.TempMaxHealthLoss:SetAlpha(1)
+			end
+		end
+	end
 
 	if isModern then
 		local container = frame.TargetFrameContainer
@@ -1123,7 +1249,10 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 				if DUnitFrames:CanAccessValue(class) and class == "minus" and not DUnitFrames:IsForever() then return "UI-HUD-UnitFrame-Target-MinusMob-PortraitOn-Bar-Health" end
 				return "UI-HUD-UnitFrame-Target-PortraitOn-Bar-Health"
 			end,
-			["statusAtlas"] = "UI-HUD-UnitFrame-Target-PortraitOn-Bar-Health-Status"
+			["statusAtlas"] = "UI-HUD-UnitFrame-Target-PortraitOn-Bar-Health-Status",
+			["onApply"] = isModern and function(u, cPath)
+				if combatHealthActive then SyncCombatHealthBarVisuals(u, cPath) end
+			end or nil
 		})
 	end
 
@@ -1137,19 +1266,32 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 		})
 	end
 
-	if isModern and frame.TargetFrameContainer and frame.TargetFrameContainer.FrameTexture then
+	if isModern and frame.TargetFrameContainer then
 		local isForever = DUnitFrames:IsForever()
-		DUnitFrames:RegisterModernFrameTexture(frame.TargetFrameContainer.FrameTexture, {
-			["file"] = isForever and "UI-Forever-TargetFrame" or "UI-Retail-TargetFrame",
-			["cropW"] = isForever and 388 or 384,
-			["cropH"] = isForever and 136 or 134,
-			["uiW"] = isForever and 194 or 192,
-			["uiH"] = isForever and 68 or 67,
-			["shouldApply"] = function()
-				local class = SafeUnitExists(unit) and UnitClassification(unit) or "normal"
-				return not (DUnitFrames:CanAccessValue(class) and class == "minus")
-			end
-		})
+		local function ShouldApplyTargetFrameArt()
+			local class = SafeUnitExists(unit) and UnitClassification(unit) or "normal"
+			return not (DUnitFrames:CanAccessValue(class) and class == "minus")
+		end
+		if frame.TargetFrameContainer.FrameTexture then
+			DUnitFrames:RegisterModernFrameTexture(frame.TargetFrameContainer.FrameTexture, {
+				["file"] = isForever and "UI-Forever-TargetFrame" or "UI-Retail-TargetFrame",
+				["cropW"] = isForever and 388 or 384,
+				["cropH"] = isForever and 136 or 134,
+				["uiW"] = isForever and 194 or 192,
+				["uiH"] = isForever and 68 or 67,
+				["shouldApply"] = ShouldApplyTargetFrameArt
+			})
+		end
+		if frame.TargetFrameContainer.Flash then
+			DUnitFrames:RegisterModernFrameTexture(frame.TargetFrameContainer.Flash, {
+				["file"] = isForever and "UI-Forever-TargetFrame-InCombat" or "UI-Retail-TargetFrame-InCombat",
+				["cropW"] = isForever and 384 or 376,
+				["cropH"] = 134,
+				["uiW"] = isForever and 192 or 188,
+				["uiH"] = 67,
+				["shouldApply"] = ShouldApplyTargetFrameArt
+			})
+		end
 	end
 
 	for i = 1, #borderTextures do
@@ -1188,6 +1330,8 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 			["portrait"] = portrait,
 			["healthBar"] = healthBar,
 			["healthAnchor"] = healthContainer or healthBar,
+			["getHealthBar"] = GetActiveHealthBar,
+			["getHealthAnchor"] = GetActiveHealthAnchor,
 			["manaBar"] = manaBar,
 			["overPortraitY"] = 12,
 			["overHealthY"] = isModern and 4 or 6
@@ -1196,19 +1340,20 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 
 	function ctrl:UpdateLayout()
 		local insideHealth = DUnitFrames:GetConfig("namemode", "Over Portrait") == "Inside Health"
-		if deadText and healthBar then
+		local activeBar = GetActiveHealthBar()
+		if deadText and activeBar then
 			deadText:ClearAllPoints()
-			deadText:SetPoint(insideHealth and "BOTTOM" or "CENTER", healthBar, insideHealth and "BOTTOM" or "CENTER", 0, 0)
+			deadText:SetPoint(insideHealth and "BOTTOM" or "CENTER", activeBar, insideHealth and "BOTTOM" or "CENTER", 0, 0)
 		end
-		if unconsciousText and healthBar then
+		if unconsciousText and activeBar then
 			unconsciousText:ClearAllPoints()
-			unconsciousText:SetPoint(insideHealth and "BOTTOM" or "CENTER", healthBar, insideHealth and "BOTTOM" or "CENTER", 0, 0)
+			unconsciousText:SetPoint(insideHealth and "BOTTOM" or "CENTER", activeBar, insideHealth and "BOTTOM" or "CENTER", 0, 0)
 		end
 		if not isModern then
-			if healthBar then DUnitFrames:LayoutBarTexts(healthTexts.left, healthTexts.right, healthTexts.center, healthBar, true, cfg.rightInset or -3) end
+			if activeBar then DUnitFrames:LayoutBarTexts(healthTexts.left, healthTexts.right, healthTexts.center, activeBar, true, cfg.rightInset or -3) end
 			if manaBar then DUnitFrames:LayoutBarTexts(manaTexts.left, manaTexts.right, manaTexts.center, manaBar, false, cfg.rightInset or -3) end
 		else
-			if healthBar then DUnitFrames:LayoutBarTexts(healthTexts.left, healthTexts.right, healthTexts.center, healthBar, true, -5) end
+			if activeBar then DUnitFrames:LayoutBarTexts(healthTexts.left, healthTexts.right, healthTexts.center, activeBar, true, -5) end
 			if manaBar then DUnitFrames:LayoutBarTexts(manaTexts.left, manaTexts.right, manaTexts.center, manaBar, false, -5) end
 		end
 		if nameFS then
@@ -1243,7 +1388,7 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 		DUnitFrames:SetFont(customThreatText, 12)
 		customThreatText:ClearAllPoints()
 		local yOff = DUnitFrames:GetConfig("namemode", "Over Portrait") == "Over Health" and 20 or 6
-		customThreatText:SetPoint("BOTTOM", healthContainer or healthBar, "TOP", 0, yOff)
+		customThreatText:SetPoint("BOTTOM", GetActiveHealthAnchor(), "TOP", 0, yOff)
 		customThreatText:SetText(string.format("%.0f%%", threatpct))
 	end
 
@@ -1255,6 +1400,7 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 		if isModern then
 			local container = frame.TargetFrameContainer
 			if container and container.FrameTexture then DUnitFrames:ApplyModernFrameTexture(container.FrameTexture) end
+			if container and container.Flash then DUnitFrames:ApplyModernFrameTexture(container.Flash) end
 			ctrl:UpdateBars()
 			for i = 1, #borderTextures do
 				local st = DUnitFrames:GetState(borderTextures[i])
@@ -1313,8 +1459,9 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 	local function UpdateModernSpacer(isMinus, fullBar)
 		local main = frame.TargetFrameContent and frame.TargetFrameContent.TargetFrameContentMain
 		local container = frame.TargetFrameContainer
-		if not main or not healthContainer then return end
-		local spacer = DUnitFrames:EnsureModernSpacer(main, healthContainer, container and container.FrameTexture and {container.FrameTexture} or nil)
+		local anchor = GetActiveHealthAnchor()
+		if not main or not anchor then return end
+		local spacer = DUnitFrames:EnsureModernSpacer(main, anchor, container and container.FrameTexture and {container.FrameTexture} or nil)
 		if not spacer then return end
 		if isMinus or fullBar then
 			spacer:Hide()
@@ -1327,6 +1474,7 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 		local main = frame.TargetFrameContent and frame.TargetFrameContent.TargetFrameContentMain
 		local class = SafeUnitExists(unit) and UnitClassification(unit) or "normal"
 		if DUnitFrames:CanAccessValue(class) and class == "minus" then
+			SetCombatHealthBarActive(false)
 			UpdateModernSpacer(true, false)
 			return
 		end
@@ -1363,6 +1511,7 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 				manaBar.ManaBarMask:SetSize(w, modernManaH)
 			end
 		end
+		SetCombatHealthBarActive(false)
 		UpdateModernSpacer(false, fullBar)
 		ctrl:UpdateLayout()
 	end
@@ -1403,7 +1552,17 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 			local class = SafeUnitExists(unit) and UnitClassification(unit) or "normal"
 			local isMinus = DUnitFrames:CanAccessValue(class) and class == "minus"
 			local _, _, _, fullBar = DUnitFrames:GetModernBarLayout()
-			UpdateModernSpacer(isMinus, fullBar)
+			if InCombatLockdown() then
+				if isMinus then
+					SetCombatHealthBarActive(false)
+				else
+					SetCombatHealthBarActive(true)
+				end
+				UpdateModernSpacer(isMinus, fullBar)
+				ctrl:UpdateLayout()
+			else
+				UpdateModernSpacer(isMinus, fullBar)
+			end
 			DUnitFrames:RunOutOfCombat("targetBars:" .. unit, ApplyModernBarsLayout)
 			return
 		end

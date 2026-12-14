@@ -400,8 +400,11 @@ end
 function DUnitFrames:UpdatePlayerFrame()
 	if isModern then
 		local container = PlayerFrame and PlayerFrame.PlayerFrameContainer
+		local main = PlayerFrame and PlayerFrame.PlayerFrameContent and PlayerFrame.PlayerFrameContent.PlayerFrameContentMain
 		if container and container.FrameTexture then DUnitFrames:ApplyModernFrameTexture(container.FrameTexture) end
 		if container and container.AlternatePowerFrameTexture then DUnitFrames:ApplyModernFrameTexture(container.AlternatePowerFrameTexture) end
+		if container and container.FrameFlash then DUnitFrames:ApplyModernFrameTexture(container.FrameFlash) end
+		if main and main.StatusTexture then DUnitFrames:ApplyModernFrameTexture(main.StatusTexture) end
 		ApplyModernPlayerBars()
 		for i = 1, #borderTextures do
 			local st = DUnitFrames:GetState(borderTextures[i])
@@ -559,6 +562,31 @@ function DUnitFrames:PlayerFrameSetup()
 			})
 			tinsert(borderTextures, container.AlternatePowerFrameTexture)
 		end
+		if container and container.FrameFlash then
+			DUnitFrames:RegisterModernFrameTexture(container.FrameFlash, {
+				["file"] = isForever and "UI-Forever-PlayerFrame-InCombat" or function()
+					if PlayerFrame_GetAlternatePowerBar and PlayerFrame_GetAlternatePowerBar() ~= nil then
+						return "UI-Retail-PlayerFrame-ClassResource-InCombat"
+					end
+					return "UI-Retail-PlayerFrame-InCombat"
+				end,
+				["cropW"] = isForever and 396 or 384,
+				["cropH"] = 142,
+				["uiW"] = isForever and 198 or 192,
+				["uiH"] = 71,
+				["shouldApply"] = function() return not IsPlayerInVehicle() end
+			})
+		end
+		if isForever and main and main.StatusTexture then
+			DUnitFrames:RegisterModernFrameTexture(main.StatusTexture, {
+				["file"] = "UI-Forever-PlayerFrame-Status",
+				["cropW"] = 396,
+				["cropH"] = 142,
+				["uiW"] = 198,
+				["uiH"] = 71,
+				["shouldApply"] = function() return not IsPlayerInVehicle() end
+			})
+		end
 		if container and container.VehicleFrameTexture then tinsert(borderTextures, container.VehicleFrameTexture) end
 		if main and main.LevelBackgroundCircle then tinsert(borderTextures, main.LevelBackgroundCircle) end
 		if healthContainer then
@@ -670,6 +698,18 @@ function DUnitFrames:PlayerFrameSetup()
 		end
 		if PlayerFrame_UpdatePlayerNameTextAnchor then
 			hooksecurefunc("PlayerFrame_UpdatePlayerNameTextAnchor", function() DUnitFrames:UpdatePlayerFrameLayout() end)
+		end
+		if PlayerFrame_UpdateFlashTextureVisuals then
+			hooksecurefunc("PlayerFrame_UpdateFlashTextureVisuals", function()
+				local container = PlayerFrame and PlayerFrame.PlayerFrameContainer
+				if container and container.FrameFlash then DUnitFrames:ApplyModernFrameTexture(container.FrameFlash) end
+			end)
+		end
+		if PlayerFrame_UpdateStatusTextureVisuals then
+			hooksecurefunc("PlayerFrame_UpdateStatusTextureVisuals", function()
+				local main = PlayerFrame and PlayerFrame.PlayerFrameContent and PlayerFrame.PlayerFrameContent.PlayerFrameContentMain
+				if main and main.StatusTexture then DUnitFrames:ApplyModernFrameTexture(main.StatusTexture) end
+			end)
 		end
 		if PlayerFrame_ToPlayerArt then
 			hooksecurefunc("PlayerFrame_ToPlayerArt", function() DUnitFrames:UpdatePlayerFrame() end)
