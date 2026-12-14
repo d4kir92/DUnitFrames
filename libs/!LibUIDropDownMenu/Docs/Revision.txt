@@ -261,6 +261,6 @@ v1.01.7020024015 (2017/05/25)
 
 v1.00.7020024015 (2017/05/24)
 ----------------------------
-- Clone from NoTaint_UIDropDownMenu v7.2.0.24015-r2
+- Clone from NoTaint_UIDropDownMenu v7.2.0.34015-r2
 - Changed LIB_ and Lib_ to L_ to prevent from conflict with outdated 
   NoTaint_UIDropDownMenu being loaded from other addons
