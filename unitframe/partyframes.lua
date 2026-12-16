@@ -94,7 +94,7 @@ local function SetupModernMemberFrame(memberFrame)
 			["isHealth"] = false,
 			["isModern"] = true,
 			["mask"] = manaBar.ManaBarMask,
-			["defaultAtlas"] = "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Mana"
+			["defaultAtlas"] = "UI-HUD-UnitFrame-Party-PortraitOn-Bar-Mana"
 		})
 	end
 

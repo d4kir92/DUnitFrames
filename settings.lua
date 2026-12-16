@@ -247,12 +247,13 @@ local function AddSlider(key, default, vmin, vmax, step, func)
 	})
 end
 
-local function AddDropdown(key, default, choices, func)
+local function AddDropdown(key, default, choices, func, maxVisible)
 	dufset:AddDropdown({
 		["label"] = LID(key),
 		["search"] = key,
 		["value"] = DUnitFrames:GetConfig(key, default),
 		["choices"] = choices,
+		["maxVisible"] = maxVisible,
 		["func"] = function(value)
 			DUnitFrames:SetConfig(key, value)
 			if func then func() end
@@ -275,6 +276,36 @@ end
 
 local function PortraitChoices()
 	return Choices("Dark", "Bright", "Dark-Grey", "DarkV2", "DarkV2Small", "Light", "MediumGrey", "Muted", "Old", "White", "New", "Default")
+end
+
+local BAR_PREVIEW_COLOR = {0.22, 0.54, 0.82, 1}
+
+local function BarTextureChoices()
+	local media = DUnitFrames:GetMediaPath()
+	local choices = {}
+	local defaultChoice = {
+		["value"] = 0,
+		["label"] = "LID_DEFAULT",
+		["textureColor"] = BAR_PREVIEW_COLOR
+	}
+	if DUnitFrames:IsForever() then
+		defaultChoice["texture"] = media .. "UI-Forever-Bar-Status"
+	elseif DUnitFrames:IsModernUnitFrames() then
+		defaultChoice["atlas"] = "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Health-Status"
+		defaultChoice["texture"] = "Interface\\TargetingFrame\\UI-StatusBar"
+	else
+		defaultChoice["texture"] = "Interface\\TargetingFrame\\UI-StatusBar"
+	end
+	tinsert(choices, defaultChoice)
+	for i = 1, 18 do
+		tinsert(choices, {
+			["value"] = i,
+			["label"] = tostring(i),
+			["texture"] = media .. "bars\\bar_" .. i,
+			["textureColor"] = BAR_PREVIEW_COLOR
+		})
+	end
+	return choices
 end
 
 local function AddDiscordFooter()
@@ -344,7 +375,7 @@ function DUnitFrames:InitSettings()
 
 	AddCategory("BARS")
 	AddDropdown("barmode", "Class+Status", Choices("Class+Status", "Class", "Status", "Default"), function() DUnitFrames:UpdateBarColors() end)
-	AddSlider("bartexture", 0, 0, 18, 1, function() DUnitFrames:UpdateBarTextures() end)
+	AddDropdown("bartexture", 0, BarTextureChoices(), function() DUnitFrames:UpdateBarTextures() end, 19)
 	AddSlider("hpheight", 27, 12, 27, 1, function() DUnitFrames:UpdateAllUnitFrames() end)
 	AddCheckbox("alternatemanabar", true, function()
 		if DUnitFrames.UpdateAlternateManaBar then DUnitFrames:UpdateAlternateManaBar() end

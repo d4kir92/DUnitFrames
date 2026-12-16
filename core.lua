@@ -2,6 +2,12 @@ local _, DUnitFrames = ...
 
 local MEDIA_PATH = "Interface\\Addons\\DUnitFrames\\media\\"
 local DEFAULT_LEGACY_BAR = "Interface\\TargetingFrame\\UI-StatusBar"
+local FOREVER_POWER_BARS = {
+	["MANA"] = "UI-Forever-Bar-Mana",
+	["RAGE"] = "UI-Forever-Bar-Rage",
+	["ENERGY"] = "UI-Forever-Bar-Energy",
+	["FOCUS"] = "UI-Forever-Bar-Focus"
+}
 
 local hiddenFrame = CreateFrame("Frame", nil, UIParent)
 hiddenFrame:Hide()
@@ -465,6 +471,32 @@ local function ApplyTextureMask(bar, mask, desaturate)
 	DUnitFrames:EnsureMask(tex, mask)
 end
 
+local function ShouldUseForeverBar(entry)
+	if not entry or not entry.useForeverBar then return false end
+	if type(entry.useForeverBar) == "function" then return entry.useForeverBar() == true end
+	return true
+end
+
+local function GetForeverManaTexture(unit, entry)
+	if SafeUnitExists(unit) then
+		local powerType, powerToken, altR = UnitPowerType(unit)
+		if DUnitFrames:CanAccessValues(powerType, powerToken) then
+			if DUnitFrames:CanAccessValue(altR) and altR then return MEDIA_PATH .. "UI-Forever-Bar-Status", true end
+			local file = FOREVER_POWER_BARS[powerToken]
+			if file then return MEDIA_PATH .. file, false end
+			return MEDIA_PATH .. "UI-Forever-Bar-Status", true
+		end
+	end
+	local native = entry and entry.lastNativeTex
+	if type(native) == "string" then
+		if string.find(native, "-Bar-Rage", 1, true) then return MEDIA_PATH .. "UI-Forever-Bar-Rage", false end
+		if string.find(native, "-Bar-Energy", 1, true) then return MEDIA_PATH .. "UI-Forever-Bar-Energy", false end
+		if string.find(native, "-Bar-Focus", 1, true) then return MEDIA_PATH .. "UI-Forever-Bar-Focus", false end
+		if string.find(native, "-Bar-Mana", 1, true) then return MEDIA_PATH .. "UI-Forever-Bar-Mana", false end
+	end
+	return MEDIA_PATH .. "UI-Forever-Bar-Mana", false
+end
+
 local function ApplyModernHealthBar(bar, entry, unit, customPath)
 	local r, g, b = DUnitFrames:GetBarColor(unit, bar)
 	if customPath then
@@ -475,6 +507,18 @@ local function ApplyModernHealthBar(bar, entry, unit, customPath)
 		else
 			bar:SetStatusBarColor(0, 1, 0)
 		end
+		return
+	end
+	if ShouldUseForeverBar(entry) then
+		if not (r and g and b) then
+			bar:SetStatusBarTexture(MEDIA_PATH .. "UI-Forever-Bar-Health")
+			ApplyTextureMask(bar, entry.mask, false)
+			bar:SetStatusBarColor(1, 1, 1)
+			return
+		end
+		bar:SetStatusBarTexture(MEDIA_PATH .. "UI-Forever-Bar-Status")
+		ApplyTextureMask(bar, entry.mask, false)
+		bar:SetStatusBarColor(r, g, b)
 		return
 	end
 	local defaultAtlas = entry.getDefaultAtlas and entry.getDefaultAtlas() or entry.defaultAtlas
@@ -524,12 +568,27 @@ end
 
 local function ApplyModernManaBar(bar, entry, unit, customPath, restoreDefault)
 	if customPath then
+		entry.foreverUsePowerColor = false
 		bar:SetStatusBarTexture(customPath)
 		ApplyTextureMask(bar, entry.mask, false)
 		local r, g, b = DUnitFrames:GetPowerColor(unit)
 		bar:SetStatusBarColor(r, g, b)
 		return
 	end
+	if ShouldUseForeverBar(entry) then
+		local texPath, usePowerColor = GetForeverManaTexture(unit, entry)
+		entry.foreverUsePowerColor = usePowerColor
+		bar:SetStatusBarTexture(texPath)
+		ApplyTextureMask(bar, entry.mask, false)
+		if usePowerColor then
+			local r, g, b = DUnitFrames:GetPowerColor(unit)
+			bar:SetStatusBarColor(r, g, b)
+		else
+			bar:SetStatusBarColor(1, 1, 1)
+		end
+		return
+	end
+	entry.foreverUsePowerColor = false
 	if restoreDefault then
 		local atlas, useAltColor = GetModernManaAtlas(bar, unit, entry)
 		if atlas then
@@ -599,6 +658,7 @@ function DUnitFrames:RegisterStatusBar(bar, opts)
 		["statusAtlas"] = opts.statusAtlas,
 		["getDefaultAtlas"] = opts.getDefaultAtlas,
 		["getStatusAtlas"] = opts.getStatusAtlas,
+		["useForeverBar"] = opts.useForeverBar,
 		["onApply"] = opts.onApply
 	}
 	local initTex = bar.GetStatusBarTexture and bar:GetStatusBarTexture()
@@ -615,6 +675,16 @@ function DUnitFrames:RegisterStatusBar(bar, opts)
 		end
 		DUnitFrames:ApplyStatusBarEntry(entry)
 	end)
+	if initTex and initTex.SetAtlas then
+		DUnitFrames:SafeHook(initTex, "SetAtlas", function(_, atlasName)
+			local locks = lockMap[bar]
+			if locks and locks.statusBar then return end
+			if DUnitFrames:CanAccessValue(atlasName) and type(atlasName) == "string" and atlasName ~= "" and not string.find(atlasName, MEDIA_PATH, 1, true) then
+				entry.lastNativeTex = atlasName
+			end
+			DUnitFrames:ApplyStatusBarEntry(entry)
+		end)
+	end
 	if entry.isHealth then
 		DUnitFrames:SafeHook(bar, "SetStatusBarColor", function(sel, oR, oG, oB)
 			DUnitFrames:WithLock(sel, "statusBar", function()
@@ -631,8 +701,13 @@ function DUnitFrames:RegisterStatusBar(bar, opts)
 		end)
 	elseif entry.isModern then
 		DUnitFrames:SafeHook(bar, "SetStatusBarColor", function(sel)
-			if not DUnitFrames:GetCustomBarTexturePath() then return end
+			local customPath = DUnitFrames:GetCustomBarTexturePath()
+			if not customPath and not ShouldUseForeverBar(entry) then return end
 			DUnitFrames:WithLock(sel, "statusBar", function()
+				if not customPath and not entry.foreverUsePowerColor then
+					sel:SetStatusBarColor(1, 1, 1)
+					return
+				end
 				local unit = ResolveUnit(entry)
 				local r, g, b = DUnitFrames:GetPowerColor(unit)
 				sel:SetStatusBarColor(r, g, b)
@@ -1058,7 +1133,8 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 			["defaultAtlas"] = barEntry.defaultAtlas,
 			["statusAtlas"] = barEntry.statusAtlas,
 			["getDefaultAtlas"] = barEntry.getDefaultAtlas,
-			["getStatusAtlas"] = barEntry.getStatusAtlas
+			["getStatusAtlas"] = barEntry.getStatusAtlas,
+			["useForeverBar"] = barEntry.useForeverBar
 		}
 		ApplyModernHealthBar(combatHealthBar, spec, u, cPath)
 		local tex = combatHealthBar:GetStatusBarTexture()
@@ -1238,6 +1314,15 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 		end
 	end
 
+	local function ShouldApplyTargetFrameArt()
+		local class = SafeUnitExists(unit) and UnitClassification(unit) or "normal"
+		return not (DUnitFrames:CanAccessValue(class) and class == "minus")
+	end
+
+	local function ShouldUseTargetForeverBar()
+		return DUnitFrames:IsForever() and ShouldApplyTargetFrameArt()
+	end
+
 	if healthBar then
 		DUnitFrames:RegisterStatusBar(healthBar, {
 			["unit"] = unit,
@@ -1249,7 +1334,8 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 				if DUnitFrames:CanAccessValue(class) and class == "minus" and not DUnitFrames:IsForever() then return "UI-HUD-UnitFrame-Target-MinusMob-PortraitOn-Bar-Health" end
 				return "UI-HUD-UnitFrame-Target-PortraitOn-Bar-Health"
 			end,
-			["statusAtlas"] = "UI-HUD-UnitFrame-Target-PortraitOn-Bar-Health-Status",
+			["statusAtlas"] = DUnitFrames:IsForever() and "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Health-Status" or "UI-HUD-UnitFrame-Target-PortraitOn-Bar-Health-Status",
+			["useForeverBar"] = ShouldUseTargetForeverBar,
 			["onApply"] = isModern and function(u, cPath)
 				if combatHealthActive then SyncCombatHealthBarVisuals(u, cPath) end
 			end or nil
@@ -1262,16 +1348,13 @@ function DUnitFrames:SetupTargetLikeFrame(cfg)
 			["isHealth"] = false,
 			["isModern"] = isModern,
 			["mask"] = manaBar.ManaBarMask,
-			["defaultAtlas"] = "UI-HUD-UnitFrame-Target-PortraitOn-Bar-Mana"
+			["defaultAtlas"] = "UI-HUD-UnitFrame-Target-PortraitOn-Bar-Mana",
+			["useForeverBar"] = ShouldUseTargetForeverBar
 		})
 	end
 
 	if isModern and frame.TargetFrameContainer then
 		local isForever = DUnitFrames:IsForever()
-		local function ShouldApplyTargetFrameArt()
-			local class = SafeUnitExists(unit) and UnitClassification(unit) or "normal"
-			return not (DUnitFrames:CanAccessValue(class) and class == "minus")
-		end
 		if frame.TargetFrameContainer.FrameTexture then
 			DUnitFrames:RegisterModernFrameTexture(frame.TargetFrameContainer.FrameTexture, {
 				["file"] = isForever and "UI-Forever-TargetFrame" or "UI-Retail-TargetFrame",

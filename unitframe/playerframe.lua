@@ -622,6 +622,10 @@ function DUnitFrames:PlayerFrameSetup()
 		return UnitPower(u), UnitPowerMax(u)
 	end
 
+	local function ShouldUsePlayerForeverBar()
+		return DUnitFrames:IsForever() and not IsPlayerInVehicle()
+	end
+
 	if healthBar then
 		DUnitFrames:RegisterStatusBar(healthBar, {
 			["getUnit"] = GetPlayerUnit,
@@ -629,7 +633,8 @@ function DUnitFrames:PlayerFrameSetup()
 			["isModern"] = isModern,
 			["mask"] = healthContainer and healthContainer.HealthBarMask,
 			["defaultAtlas"] = "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Health",
-			["statusAtlas"] = "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Health-Status"
+			["statusAtlas"] = "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Health-Status",
+			["useForeverBar"] = ShouldUsePlayerForeverBar
 		})
 	end
 
@@ -639,7 +644,8 @@ function DUnitFrames:PlayerFrameSetup()
 			["isHealth"] = false,
 			["isModern"] = isModern,
 			["mask"] = manaBar.ManaBarMask,
-			["defaultAtlas"] = "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Mana"
+			["defaultAtlas"] = "UI-HUD-UnitFrame-Player-PortraitOn-Bar-Mana",
+			["useForeverBar"] = ShouldUsePlayerForeverBar
 		})
 	end
 
@@ -715,7 +721,17 @@ function DUnitFrames:PlayerFrameSetup()
 			hooksecurefunc("PlayerFrame_ToPlayerArt", function() DUnitFrames:UpdatePlayerFrame() end)
 		end
 		if PlayerFrame_ToVehicleArt then
-			hooksecurefunc("PlayerFrame_ToVehicleArt", function() UpdateModernPlayerSpacer(true) end)
+			hooksecurefunc("PlayerFrame_ToVehicleArt", function()
+				UpdateModernPlayerSpacer(true)
+				if healthBar then
+					local st = DUnitFrames:GetState(healthBar)
+					if st.barEntry then DUnitFrames:ApplyStatusBarEntry(st.barEntry, true) end
+				end
+				if manaBar then
+					local st = DUnitFrames:GetState(manaBar)
+					if st.barEntry then DUnitFrames:ApplyStatusBarEntry(st.barEntry, true) end
+				end
+			end)
 		end
 	else
 		SetupLegacyPlayerHooks()
