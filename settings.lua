@@ -308,20 +308,6 @@ local function BarTextureChoices()
 	return choices
 end
 
-local function AddDiscordFooter()
-	local footer = dufset:AddFooter({
-		["height"] = 24
-	})
-	local discord = CreateFrame("EditBox", "DUFSettingsDiscord", footer, "InputBoxTemplate")
-	discord:SetSize(160, 24)
-	discord:SetPoint("RIGHT", footer, "RIGHT", 0, 0)
-	discord:SetAutoFocus(false)
-	discord:SetText("discord.gg/UeBsafs")
-	local label = footer:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-	label:SetPoint("RIGHT", discord, "LEFT", -6, 0)
-	label:SetText("Discord")
-end
-
 function DUnitFrames:InitSettings()
 	if dufsetting then return end
 	dufsetting = true
@@ -409,7 +395,6 @@ function DUnitFrames:InitSettings()
 		AddCheckbox("showspecs", true, function() DUnitFrames:UpdatePortraits() end)
 	end
 
-	AddDiscordFooter()
 	dufset:ResumeLayout()
 
 	DUnitFrames:CreateMinimapButton({
