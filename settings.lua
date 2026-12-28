@@ -1,122 +1,17 @@
 local _, DUnitFrames = ...
 
 local ICON = DUnitFrames:GetAddonIcon()
-local DEFAULT_WIDTH = 620
+local DEFAULT_WIDTH = 680
 local DEFAULT_HEIGHT = 560
+local MIN_WIDTH = 580
+local MIN_HEIGHT = 300
 local DEFAULT_FONT_SIZE = 12
-
-local LANGUAGES = {{"English", "enUS"}, {"Deutsch", "deDE"}, {"Español (España)", "esES"}, {"Español (México)", "esMX"}, {"Français", "frFR"}, {"Italiano", "itIT"}, {"한국어", "koKR"}, {"Português (Brasil)", "ptBR"}, {"Русский", "ruRU"}, {"简体中文", "zhCN"}, {"繁體中文", "zhTW"}}
-local languageNames = {}
-for _, info in ipairs(LANGUAGES) do
-	languageNames[info[2]] = info[1]
-end
 
 local dufset = nil
 local dufsetting = false
 local DUFLoaded = false
 local fontStrings = {}
 local fontStringSizes = setmetatable({}, {__mode = "k"})
-local refreshLanguageButton = nil
-
-function DUnitFrames:GetLanguage()
-	local lang = type(DUFTAB) == "table" and DUFTAB["LANGUAGE"] or nil
-	if lang ~= nil and languageNames[lang] ~= nil then return lang end
-	local clientLocale = GetLocale and GetLocale() or "enUS"
-	if languageNames[clientLocale] ~= nil then return clientLocale end
-	return "enUS"
-end
-
-function DUnitFrames:GetLanguageName(lang)
-	lang = lang or DUnitFrames:GetLanguage()
-	return languageNames[lang] or lang
-end
-
-local libTrans = DUnitFrames.Trans
-if libTrans then
-	function DUnitFrames:Trans(key, lang, ...)
-		return libTrans(self, key, lang or DUnitFrames:GetLanguage(), ...)
-	end
-end
-
-function DUnitFrames:RefreshLanguage()
-	if dufset ~= nil then
-		if dufset.RefreshLanguage then dufset:RefreshLanguage() end
-		if refreshLanguageButton then refreshLanguageButton() end
-	end
-	if DUnitFrames.WhatsNew and DUnitFrames.WhatsNew.RefreshLanguage then DUnitFrames.WhatsNew:RefreshLanguage() end
-end
-
-function DUnitFrames:SetLanguage(lang)
-	if languageNames[lang] == nil or lang == DUnitFrames:GetLanguage() then return end
-	DUFTAB = DUFTAB or {}
-	local clientLocale = GetLocale and GetLocale() or "enUS"
-	if lang == clientLocale then
-		DUFTAB["LANGUAGE"] = nil
-	else
-		DUFTAB["LANGUAGE"] = lang
-	end
-	DUnitFrames:RefreshLanguage()
-end
-
-function DUnitFrames:AddLanguageButton(win)
-	if not win then return nil end
-	local function SelectLanguage(lang)
-		DUnitFrames:SetLanguage(lang)
-	end
-
-	local function LanguageMenu(_, root)
-		root:CreateTitle(DUnitFrames:Trans("LID_LANGUAGE"))
-		for _, info in ipairs(LANGUAGES) do
-			local lang = info[2]
-			root:CreateRadio(format("%s (%s)", info[1], lang), function() return DUnitFrames:GetLanguage() == lang end, function() SelectLanguage(lang) end)
-		end
-	end
-
-	local parent = win.titleBar or win
-	local button
-	if DUnitFrames:GetWoWBuild() == "RETAIL" and DUnitFrames.CheckTemplates and DUnitFrames:CheckTemplates("WowStyle1DropdownTemplate") then
-		button = CreateFrame("DropdownButton", nil, parent, "WowStyle1DropdownTemplate")
-		button:SetScale(0.8)
-		button:SetSize(162.5, 25)
-		button:SetPoint("TOPLEFT", parent, "TOPLEFT", 10, -1.25)
-		button:SetSelectionText(function() return DUnitFrames:GetLanguageName() end)
-		button:SetTooltip(function(tooltip) tooltip:SetText(DUnitFrames:Trans("LID_LANGUAGE")) end)
-		button:SetupMenu(LanguageMenu)
-	else
-		button = DUnitFrames.CreateButton and DUnitFrames:CreateButton(nil, parent) or CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-		button:SetSize(130, 20)
-		button:SetPoint("TOPLEFT", parent, "TOPLEFT", 7, -2)
-		button.Arrow = button:CreateTexture(nil, "OVERLAY")
-		button.Arrow:SetTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up")
-		button.Arrow:SetSize(16, 16)
-		button.Arrow:SetPoint("RIGHT", button, "RIGHT", -2, 0)
-		button:SetScript("OnClick", function(sel)
-			if MenuUtil and MenuUtil.CreateContextMenu then
-				MenuUtil.CreateContextMenu(sel, LanguageMenu)
-			else
-				local current = 1
-				for index, info in ipairs(LANGUAGES) do
-					if info[2] == DUnitFrames:GetLanguage() then current = index end
-				end
-				SelectLanguage(LANGUAGES[current % #LANGUAGES + 1][2])
-			end
-		end)
-		button:SetScript("OnEnter", function(sel)
-			GameTooltip:SetOwner(sel, "ANCHOR_RIGHT")
-			GameTooltip:SetText(DUnitFrames:Trans("LID_LANGUAGE"))
-			GameTooltip:Show()
-		end)
-		button:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	end
-
-	local function RefreshButton()
-		if button.SetText then button:SetText(DUnitFrames:GetLanguageName()) end
-	end
-
-	RefreshButton()
-	win.Language = button
-	return RefreshButton
-end
 
 function DUnitFrames:GetFontFlags()
 	if DUnitFrames:GetConfig("outline", true) then return "THINOUTLINE" end
@@ -210,17 +105,19 @@ local function LID(key)
 	return "LID_" .. string.upper(key)
 end
 
-local function AddCategory(key, level)
+local function AddCategory(key, level, navIcon, navSection)
 	dufset:AddCategory({
 		["label"] = LID(key),
 		["key"] = key,
 		["search"] = key,
-		["level"] = level
+		["level"] = level,
+		["navIcon"] = navIcon,
+		["navSection"] = navSection
 	})
 end
 
 local function AddCheckbox(key, default, func)
-	dufset:AddCheckbox({
+	return dufset:AddCheckbox({
 		["label"] = LID(key),
 		["search"] = key,
 		["value"] = DUnitFrames:GetConfig(key, default),
@@ -232,7 +129,7 @@ local function AddCheckbox(key, default, func)
 end
 
 local function AddSlider(key, default, vmin, vmax, step, func)
-	dufset:AddSlider({
+	return dufset:AddSlider({
 		["label"] = LID(key),
 		["search"] = key,
 		["value"] = DUnitFrames:GetConfig(key, default),
@@ -248,7 +145,7 @@ local function AddSlider(key, default, vmin, vmax, step, func)
 end
 
 local function AddDropdown(key, default, choices, func, maxVisible)
-	dufset:AddDropdown({
+	return dufset:AddDropdown({
 		["label"] = LID(key),
 		["search"] = key,
 		["value"] = DUnitFrames:GetConfig(key, default),
@@ -314,25 +211,37 @@ function DUnitFrames:InitSettings()
 
 	DUFTAB = DUFTAB or {}
 	DUFTAB["WHATSNEW"] = DUFTAB["WHATSNEW"] or {}
+	DUnitFrames:InitLanguage({
+		["getDB"] = function() return DUFTAB end,
+		["key"] = "LANGUAGE"
+	})
+
+	DUnitFrames:InitAddonDesign({
+		["getDB"] = function() return DUFTAB end,
+		["key"] = "DESIGN",
+		["default"] = "modern"
+	})
+
 	if DUnitFrames.CreateUIWhatsNew then
 		DUnitFrames.WhatsNew = DUnitFrames:CreateUIWhatsNew({
 			["name"] = "DUnitFramesWhatsNew",
 			["title"] = GetSettingsTitle(),
 			["db"] = DUFTAB["WHATSNEW"],
 			["since"] = "2026-12-12",
-			["getSettings"] = function() return dufset end,
-			["addLanguageButton"] = function(win) return DUnitFrames:AddLanguageButton(win) end
+			["getSettings"] = function() return dufset end
 		})
 	end
 
 	dufset = DUnitFrames:CreateUIWindow({
 		["name"] = "DUnitFramesSettings",
 		["pTab"] = {"CENTER"},
-		["width"] = DUnitFrames:GetConfig("WINDOWWIDTH", DEFAULT_WIDTH),
-		["height"] = DUnitFrames:GetConfig("WINDOWHEIGHT", DEFAULT_HEIGHT),
-		["minWidth"] = 420,
-		["minHeight"] = 240,
-		["navigation"] = true,
+		["width"] = math.max(MIN_WIDTH, DUnitFrames:GetConfig("WINDOWWIDTH", DEFAULT_WIDTH)),
+		["height"] = math.max(MIN_HEIGHT, DUnitFrames:GetConfig("WINDOWHEIGHT", DEFAULT_HEIGHT)),
+		["minWidth"] = MIN_WIDTH,
+		["minHeight"] = MIN_HEIGHT,
+		["navigation"] = "pages",
+		["navWidth"] = 192,
+		["design"] = DUnitFrames:GetDesign(),
 		["onResize"] = function(width, height)
 			DUnitFrames:SetConfig("WINDOWWIDTH", width)
 			DUnitFrames:SetConfig("WINDOWHEIGHT", height)
@@ -342,24 +251,14 @@ function DUnitFrames:InitSettings()
 		["title"] = GetSettingsTitle()
 	})
 
-	refreshLanguageButton = DUnitFrames:AddLanguageButton(dufset)
 	dufset:SuspendLayout()
 	dufset:AddSearch()
-	AddCategory("GENERAL")
-	AddCheckbox("MMBTN", DUnitFrames:GetWoWBuild() ~= "RETAIL", function(value)
-		if value then
-			DUnitFrames:ShowMMBtn("DUnitFrames")
-		else
-			DUnitFrames:HideMMBtn("DUnitFrames")
-		end
-	end)
-	if DUnitFrames.WhatsNew then DUnitFrames.WhatsNew:AddSettingsCheckbox(dufset) end
 
-	AddCategory("PORTRAIT")
+	AddCategory("PORTRAIT", 1, "Interface\\Icons\\Ability_Hunter_SniperShot", "LID_NAV_APPEARANCE")
 	AddDropdown("portraitmodeself", "Dark", PortraitChoices(), function() DUnitFrames:UpdatePortraits() end)
 	AddDropdown("portraitmode", "Dark", PortraitChoices(), function() DUnitFrames:UpdatePortraits() end)
 
-	AddCategory("BARS")
+	AddCategory("BARS", 1, "Interface\\Icons\\Spell_Nature_Regeneration", "LID_NAV_APPEARANCE")
 	AddDropdown("barmode", "Class+Status", Choices("Class+Status", "Class", "Status", "Default"), function() DUnitFrames:UpdateBarColors() end)
 	AddDropdown("bartexture", 0, BarTextureChoices(), function() DUnitFrames:UpdateBarTextures() end, 19)
 	AddSlider("hpheight", 27, 12, 27, 1, function() DUnitFrames:UpdateAllUnitFrames() end)
@@ -367,10 +266,10 @@ function DUnitFrames:InitSettings()
 		if DUnitFrames.UpdateAlternateManaBar then DUnitFrames:UpdateAlternateManaBar() end
 	end)
 
-	AddCategory("BORDER")
+	AddCategory("BORDER", 1, "Interface\\Icons\\INV_Shield_06", "LID_NAV_APPEARANCE")
 	AddDropdown("bordermode", "Class+Status", Choices("Class+Status", "Class", "Status", "Dark", "Black", "Default"), function() DUnitFrames:UpdateBorderColors() end)
 
-	AddCategory("TEXT")
+	AddCategory("TEXT", 1, "Interface\\Icons\\INV_Misc_Note_01", "LID_NAV_APPEARANCE")
 	AddCheckbox("outline", true, function() DUnitFrames:UpdateTexts() end)
 	AddCategory("NAME", 2)
 	AddDropdown("namemode", "Over Portrait", Choices("Over Portrait", "Over Health", "Inside Health", "Hide"), function() DUnitFrames:UpdateNames() end)
@@ -379,7 +278,7 @@ function DUnitFrames:InitSettings()
 	AddDropdown("numbermode", "X.X Dynamic", Choices("Default", "X Dynamic", "X.X Dynamic", "X.XX Dynamic", "X.XXX", "XK", "X.XK", "X.XXK"), function() DUnitFrames:UpdateStatusBarTexts() end)
 	AddDropdown("percentmode", "X.X%", Choices("Default", "X.X%", "X.XX%"), function() DUnitFrames:UpdateStatusBarTexts() end)
 
-	AddCategory("PLAYERFRAME")
+	AddCategory("PLAYERFRAME", 1, "Interface\\Icons\\INV_Helmet_06", "LID_NAV_FRAMES")
 	AddCheckbox("hidewhenfull", false, function()
 		if DUnitFrames.UpdateHideWhenFull then DUnitFrames:UpdateHideWhenFull() end
 	end)
@@ -389,11 +288,22 @@ function DUnitFrames:InitSettings()
 		end)
 	end
 
-	AddCategory("TARGETFRAME")
+	AddCategory("TARGETFRAME", 1, "Interface\\Icons\\Ability_DualWield", "LID_NAV_FRAMES")
 	AddCheckbox("showthreat", true, function() DUnitFrames:UpdateAllThreat() end)
 	if CanInspect and GetInspectSpecialization and GetSpecializationInfoByID then
 		AddCheckbox("showspecs", true, function() DUnitFrames:UpdatePortraits() end)
 	end
+
+	AddCategory("GENERAL", 1, "Interface\\Icons\\Trade_Engineering", "LID_NAV_ADDON")
+	dufset:AddAddonGeneralSettings({
+		["getDB"] = function() return DUFTAB end,
+		["mmBtnName"] = "DUnitFrames",
+		["mmBtnKey"] = "MMBTN",
+		["mmBtnDefault"] = DUnitFrames:GetWoWBuild() ~= "RETAIL",
+		["designAdded"] = "2026-12-28",
+		["compAdded"] = "2026-12-28",
+		["whatsNew"] = DUnitFrames.WhatsNew
+	})
 
 	dufset:ResumeLayout()
 
@@ -402,12 +312,14 @@ function DUnitFrames:InitSettings()
 		["icon"] = ICON,
 		["dbtab"] = DUFTAB,
 		["dbkey"] = "MMBTN",
+		["addoncompEnabled"] = DUnitFrames:GetConfig("ADDONCOMPARTMENT", true),
 		["vTT"] = {{format("|T%d:16:16:0:0|t DUnitFrames", ICON), "v" .. DUnitFrames:GetVersion()}, {DUnitFrames:Trans("LID_LEFTCLICK"), DUnitFrames:Trans("LID_OPENSETTINGS")}, {DUnitFrames:Trans("LID_RIGHTCLICK"), DUnitFrames:Trans("LID_OPENSETTINGS")}, {DUnitFrames:Trans("LID_SHIFTRIGHTCLICK"), DUnitFrames:Trans("LID_HIDEMINIMAPBUTTON")}},
 		["funcL"] = function() DUnitFrames:ToggleSettings() end,
 		["funcR"] = function() DUnitFrames:ToggleSettings() end,
 		["funcSR"] = function()
 			DUnitFrames:SetConfig("MMBTN", false)
 			DUnitFrames:HideMMBtn("DUnitFrames")
+			if dufset and dufset.SyncMMBtn then dufset:SyncMMBtn("DUnitFrames", false) end
 		end
 	})
 
@@ -415,7 +327,9 @@ function DUnitFrames:InitSettings()
 	DUnitFrames:AddSlash("dunitframes", function() DUnitFrames:ToggleSettings() end)
 
 	if DUnitFrames.WhatsNew then
-		C_Timer.After(2, function() DUnitFrames.WhatsNew:ShowIfNew() end)
+		C_Timer.After(2, function()
+			if DUnitFrames.WhatsNew and not InCombatLockdown() then DUnitFrames.WhatsNew:ShowIfNew() end
+		end)
 	end
 end
 
